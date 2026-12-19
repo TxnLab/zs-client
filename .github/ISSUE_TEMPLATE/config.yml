@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/TxnLab/zs-client/security/advisories/new
+    about: Report it privately, never in a public issue.
+  - name: Protocol, SDK, node or proxy
+    url: https://github.com/TxnLab/zerosignal/issues
+    about: Bugs in the protocol or the payer SDK go to TxnLab/zerosignal; nodes and the proxy have their own repositories.

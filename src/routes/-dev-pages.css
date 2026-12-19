@@ -1,0 +1,19 @@
+/* Shared by the /dev/analytics and /dev/calculator pages. The leading `-`
+ * keeps this file out of the route tree.
+ *
+ * The ambient brand bloom behind both pages — the treatment the retired SPA
+ * marketing surface used. The `--zs-glow*` tokens it reads are global
+ * (styles.css), so the class is all these pages need. Decorative only. */
+.zs-glow {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(1100px 720px at 78% -2%, var(--zs-glow-faint), transparent 58%),
+    radial-gradient(900px 900px at 8% 102%, var(--zs-glow-faint), transparent 60%),
+    /* full-page wash: a broad, low-opacity accent tint so the body sections
+       pick up the hue instead of fading to flat black between the corner glows */
+    radial-gradient(140% 90% at 50% 45%, var(--zs-glow-wash), transparent 100%);
+  opacity: 0.9;
+}

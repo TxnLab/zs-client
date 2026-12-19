@@ -1,0 +1,16 @@
+name: Setup Node + pnpm
+description: >-
+  Shared toolchain setup for every job in this repo: pnpm, Node 22 with a pnpm
+  cache, and a frozen-lockfile install. Both `ci.yml` (gates) and `ipfs.yml`
+  (static publish) consume this, so the two cannot drift apart.
+
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: 22
+        cache: pnpm
+    - shell: bash
+      run: pnpm install --frozen-lockfile

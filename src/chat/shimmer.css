@@ -1,0 +1,119 @@
+/* shimmer.css — in-flight / loading text indicator (pairs with shimmer-text.tsx)
+ *
+ * A single bright band sweeps left-to-right across muted text via
+ * background-clip:text to signal "something is happening". The band width and
+ * sweep VELOCITY are sized in pixels (per element, in JS — see
+ * shimmer-text.tsx) so the effect looks identical on a short label
+ * ("Thinking") and a long one ("Searching the web"). A naive %-based sweep
+ * would make short labels look slower and thinner; sizing in px avoids that.
+ *
+ * Degrades to a static mid-tone under prefers-reduced-motion.
+ *
+ * Tokens consumed (defined by the ZeroSignal theme in styles.css):
+ *   --muted-foreground, --foreground, --zs-accent, --zs-glow-faint, --font-mono
+ *
+ * Tunables are scoped to `.shimmer` (not :root) to keep the global namespace
+ * clean; they are the values locked in during design review.
+ *   --shim-band-px and --sh-dur are set per element in JS.
+ */
+
+.shimmer {
+  --shim-hi: 0.85; /* crest lightness toward --foreground (0..1) */
+  --shim-core: 0; /* solid-crest plateau fraction of band (1 crisp..0 soft) */
+  --shim-tint: 0; /* 0 = white band · 1 = cyan (--zs-accent) band */
+
+  --sh-base: var(--muted-foreground);
+  --sh-crest: color-mix(
+    in oklab,
+    color-mix(in oklab, var(--foreground) calc(var(--shim-hi) * 100%), var(--muted-foreground)),
+    var(--zs-accent) calc(var(--shim-tint) * 70%)
+  );
+
+  display: inline-block;
+  /* Band edges are fixed PX offsets from the tile centre → constant band width
+     regardless of label length. --shim-core adds a solid-crest plateau in the
+     middle; the remainder feathers out to the base colour. */
+  background-image: linear-gradient(
+    100deg,
+    var(--sh-base) 0%,
+    var(--sh-base) calc(50% - var(--shim-band-px, 60px)),
+    var(--sh-crest) calc(50% - var(--shim-band-px, 60px) * var(--shim-core, 0)),
+    var(--sh-crest) calc(50% + var(--shim-band-px, 60px) * var(--shim-core, 0)),
+    var(--sh-base) calc(50% + var(--shim-band-px, 60px)),
+    var(--sh-base) 100%
+  );
+  /* background-size (gradient tile width, px) is set per element in JS so the
+     crest crosses at a constant px/second and rests off-screen for a constant
+     time. The tile is always >= element width so glyphs never clip to
+     transparent at the extremes of the sweep. 220% is a pre-JS fallback. */
+  background-size: 220% 100%;
+  background-repeat: no-repeat;
+  background-position: 100% 0;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shim-sweep var(--sh-dur, 2s) linear infinite;
+}
+@keyframes shim-sweep {
+  to {
+    background-position: 0% 0;
+  }
+}
+
+/* Cyan brand variant — reserve for crypto / encrypt / settlement states. */
+.shimmer.cyan {
+  --shim-tint: 1;
+}
+
+/* Faint cyan bloom under the text while it streams. */
+.shimmer.glow {
+  text-shadow: 0 0 18px var(--zs-glow-faint);
+}
+
+/* Mono variant — addresses, paths, costs. */
+.shimmer.mono {
+  font-family: var(--font-mono);
+  letter-spacing: 0.01em;
+}
+
+/* Row wrapper: leading icon + shimmer label. */
+.shimmer-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted-foreground);
+  --sh-icon-peak: color-mix(
+    in oklab,
+    var(--foreground),
+    var(--zs-accent) calc(var(--shim-tint, 0) * 60%)
+  );
+}
+.shimmer-row svg {
+  flex: none;
+}
+
+/* Optional: icon breathes brightness in sync with the sweep. */
+.shimmer-row.icon-pulse svg {
+  animation: shim-icon var(--sh-dur, 2s) ease-in-out infinite;
+}
+@keyframes shim-icon {
+  0%,
+  100% {
+    color: var(--muted-foreground);
+  }
+  50% {
+    color: var(--sh-icon-peak);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer {
+    animation: none;
+    background: none;
+    -webkit-text-fill-color: currentColor;
+    color: color-mix(in oklab, var(--muted-foreground), var(--foreground) 22%);
+  }
+  .shimmer-row.icon-pulse svg {
+    animation: none;
+  }
+}

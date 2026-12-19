@@ -1,0 +1,5 @@
+# https://www.robotstxt.org/robotstxt.html
+# Keep crawling allowed: app routes are noindexed by an X-Robots-Tag header
+# (vercel.json), and a crawler blocked here would never see it.
+User-agent: *
+Disallow:

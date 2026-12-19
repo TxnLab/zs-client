@@ -1,0 +1,48 @@
+name: CI
+
+# Every pull request runs the gates, a fork's included: a contributor's local
+# gate is not one this repo can see. A push to main runs them again because
+# they hold back the IPFS publish below.
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+# Cancel the whole older run, including a queued/called publish job, when a
+# newer commit arrives on the same ref. That prevents an older slow gate from
+# repointing IPNS after a newer build.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: ./.github/actions/setup-node-pnpm
+      - run: scripts/check.sh
+      - run: pnpm build
+      # Fail the build if the baked commit SHA / compat fingerprint didn't
+      # inline into the bundle — a silently-disabled version-check is worse
+      # than a loud build failure. See scripts/check-baked-version.mjs.
+      - run: pnpm verify:build
+      # CI's build sets no VITE_ZS_CONNECT, so it must carry no Connect code.
+      # See scripts/check-connect-dce.mjs.
+      - run: pnpm verify:connect-dce
+      # The dev account close-out sweeps a whole balance, and connectors are
+      # flag-gated: neither may reach a build that didn't ask for it.
+      - run: pnpm verify:dce
+      - run: pnpm verify:connectors-dce
+
+  publish-ipfs:
+    name: Publish static IPFS build
+    needs: gates
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ipfs.yml
+    secrets: inherit

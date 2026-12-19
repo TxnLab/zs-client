@@ -1,0 +1,965 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+@import 'shadcn/tailwind.css';
+@import '@fontsource-variable/figtree';
+/* highlight.js github-dark theme. Imported here (rather than from the TSX
+ * renderer) so the theme-aware `.hljs-*` overrides further down this file
+ * are guaranteed to win on source order regardless of module-CSS bundling.
+ * github-dark supplies the dark token palette + the `pre code.hljs`
+ * display/padding base; the overrides below re-color every token from CSS
+ * variables so light mode gets a github-light palette. */
+@import 'highlight.js/styles/github-dark.css';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Hover-reveal pattern for action overlays. `fade-reveal` is the hidden
+ * resting state; flipping to `fade-revealed` under a hover/focus-within
+ * variant fades opacity in/out while delaying the `visibility: hidden`
+ * snap until after the fade-out completes. The visibility delay keeps
+ * the element interactive during the fade-out, but the resting state
+ * is fully `visibility: hidden`, which removes its descendants from
+ * the tab order (the reason `opacity-0` alone wasn't enough). */
+@utility fade-reveal {
+  visibility: hidden;
+  opacity: 0;
+  transition:
+    opacity 150ms ease,
+    visibility 0s linear 150ms;
+}
+
+@utility fade-revealed {
+  visibility: visible;
+  opacity: 1;
+  transition:
+    opacity 150ms ease,
+    visibility 0s linear 0s;
+}
+
+/* github-dark.css applies `display: block; padding: 1em` to `pre code.hljs`,
+ * but the trailing (streaming) block deliberately skips rehype-highlight
+ * (per the streaming-render-hang fix), so its <code> has no .hljs class
+ * and would otherwise sit flush against the <pre> bg. Mirror github-dark's
+ * own selector for the non-hljs case to keep inner padding consistent. */
+pre > code:not(.hljs) {
+  display: block;
+  padding: 1em;
+}
+
+.convo-delete {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  font-family: inherit;
+  line-height: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.convo-row:hover .convo-delete,
+.convo-delete:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.convo-delete:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+
+@theme inline {
+  --font-heading: var(--font-sans);
+  --font-sans: 'Figtree Variable', sans-serif;
+  --font-mono:
+    ui-monospace, 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'Liberation Mono', 'Courier New',
+    monospace;
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-hover: var(--sidebar-accent-hover);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-link: var(--link);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  --background: oklch(0.978 0.001 286);
+  --foreground: oklch(0.141 0.005 285.823);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.141 0.005 285.823);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.141 0.005 285.823);
+  --primary: oklch(0.52 0.105 223.128);
+  --primary-foreground: oklch(0.984 0.019 200.873);
+  /* Hyperlink / citation text color. Kept separate from --primary so links can
+   * brighten for legibility in dark mode without dragging along the many
+   * surface fills (buttons, checkboxes, badges) that also read --primary. In
+   * light mode it tracks the primary cyan, which already contrasts on white. */
+  --link: oklch(0.52 0.105 223.128);
+  --secondary: oklch(0.935 0.003 286);
+  --secondary-foreground: oklch(0.21 0.006 285.885);
+  --muted: oklch(0.935 0.003 286);
+  --muted-foreground: oklch(0.552 0.016 285.938);
+  --accent: oklch(0.935 0.003 286);
+  --accent-foreground: oklch(0.21 0.006 285.885);
+  --destructive: oklch(0.577 0.245 27.325);
+  --border: oklch(0.895 0.004 286);
+  --input: oklch(0.895 0.004 286);
+  --ring: oklch(0.705 0.015 286.067);
+  --chart-1: oklch(0.871 0.006 286.286);
+  --chart-2: oklch(0.552 0.016 285.938);
+  --chart-3: oklch(0.442 0.017 285.786);
+  --chart-4: oklch(0.37 0.013 285.805);
+  --chart-5: oklch(0.274 0.006 286.033);
+  --radius: 0.625rem;
+  /* Light mode: --card and --background are both white, so the migrate
+   * color-mix (used in dark mode below) collapses to white and the rail
+   * loses all contrast with the main pane. Use the theme's muted-gray
+   * surface instead so the sidebar reads as a distinct, calm surface. */
+  --sidebar: oklch(0.945 0.002 286);
+  --sidebar-foreground: oklch(0.141 0.005 285.823);
+  --sidebar-primary: oklch(0.609 0.126 221.723);
+  --sidebar-primary-foreground: oklch(0.984 0.019 200.873);
+  /* Interaction surfaces as translucent foreground overlays (black-ish in
+   * light mode) rather than solid fills, so they composite with the rail's
+   * tint/glow instead of punching an opaque patch. `accent` is the persistent
+   * selected/active surface; `accent-hover` is the lighter transient hover. */
+  --sidebar-accent: oklch(from var(--sidebar-foreground) l c h / 0.09);
+  --sidebar-accent-hover: oklch(from var(--sidebar-foreground) l c h / 0.05);
+  --sidebar-accent-foreground: oklch(0.21 0.006 285.885);
+  --sidebar-border: oklch(0.895 0.004 286);
+  --sidebar-ring: oklch(0.705 0.015 286.067);
+  /* Native scrollbar treatment. A translucent foreground-derived thumb over a
+   * transparent track recolors the OS-default (classic, non-overlay) scrollbar
+   * so it stops rendering as a thick white-track/gray-thumb widget on Windows
+   * and on macOS when a mouse (not trackpad) is the active pointer. Applied via
+   * the inheriting `scrollbar-color`/`scrollbar-width` on `html` in @layer base. */
+  --scrollbar-thumb: oklch(from var(--foreground) l c h / 0.25);
+  --scrollbar-track: transparent;
+}
+
+.dark {
+  --background: oklch(0.141 0.005 285.823);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.21 0.006 285.885);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.21 0.006 285.885);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.45 0.085 224.283);
+  --primary-foreground: oklch(0.984 0.019 200.873);
+  /* Legible cyan for links/citations on the near-black (L≈0.14) dark surface,
+   * where --primary (L≈0.45) is too dim. Uses the same l+0.27 lift the design
+   * system already applies to --primary for its brightened dark-mode cyan
+   * (--zs-accent), so links stay in-family rather than a louder standalone hue. */
+  --link: oklch(from var(--primary) calc(l + 0.27) c h);
+  --secondary: oklch(0.274 0.006 286.033);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.274 0.006 286.033);
+  --muted-foreground: oklch(0.705 0.015 286.067);
+  --accent: oklch(0.274 0.006 286.033);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.552 0.016 285.938);
+  --chart-1: oklch(0.871 0.006 286.286);
+  --chart-2: oklch(0.552 0.016 285.938);
+  --chart-3: oklch(0.442 0.017 285.786);
+  --chart-4: oklch(0.37 0.013 285.805);
+  --chart-5: oklch(0.274 0.006 286.033);
+  /* Dark mode: the /migrate rail recipe — a neutral surface mixed from
+   * --card and --background (which are distinct in dark, unlike light). */
+  --sidebar: color-mix(in srgb, var(--card) 55%, var(--background));
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.715 0.143 215.221);
+  --sidebar-primary-foreground: oklch(0.302 0.056 229.695);
+  /* White-ish translucent overlays in dark mode (see :root note). */
+  --sidebar-accent: oklch(from var(--sidebar-foreground) l c h / 0.08);
+  --sidebar-accent-hover: oklch(from var(--sidebar-foreground) l c h / 0.05);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.552 0.016 285.938);
+  /* Slightly softer thumb on the dark surfaces (see :root note). */
+  --scrollbar-thumb: oklch(from var(--foreground) l c h / 0.22);
+  --scrollbar-track: transparent;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+  }
+  html {
+    @apply font-sans;
+    /* Recolor + slim the native scrollbar across platforms (Chromium 121+,
+     * Firefox, Safari 18.2+). Both properties inherit, so this one declaration
+     * themes every scroll container; elements that opt out (`no-scrollbar`,
+     * inline `scrollbar-width: none`) override locally and stay hidden. */
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  }
+}
+
+/* Ambient glow behind the new-chat headline + composer, plus the soft
+ * accent + hairline used by Settings' sensitive zones — the brand's
+ * `--zs-accent*` / `--zs-glow*` / `--zs-line` treatments, derived from
+ * `--primary` (brighter on black in dark mode). Global so any app surface
+ * (e.g. the `/recover` guided journey) can reference them. Decorative only: glow consumers are pointer-events-none. */
+:root {
+  --ambient-glow: oklch(from var(--primary) l c h / 0.08);
+  --zs-accent: var(--primary);
+  --zs-accent-soft: oklch(from var(--primary) calc(l - 0.05) c h);
+  --zs-glow: oklch(from var(--primary) l c h / 0.22);
+  --zs-glow-faint: oklch(from var(--primary) l c h / 0.08);
+  --zs-glow-wash: oklch(from var(--primary) l c h / 0.035);
+  /* Paused-sync amber — the one non-derived hue in the app theme, used only
+   * for the "sync has stopped" dot and its sentence. Two values rather than
+   * one: the design's `oklch(0.8 0.14 78)` was taken from dark frames and
+   * fails contrast as text on a light ground, so light gets a darker, slightly
+   * more saturated amber at the same hue family. Same shape as the
+   * `.zs-deposit-badge` green, which is two values for the same reason. */
+  --zs-warn: oklch(0.62 0.15 72);
+  --zs-line: rgba(0, 0, 0, 0.12);
+  --zs-line-2: rgba(0, 0, 0, 0.07);
+  /* Brand easing — promoted from the `.zs` / lock-panel scopes so app
+   * surfaces (e.g. code-block chrome) can share one curve. Theme-neutral. */
+  --zs-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  /* Fenced-code string color (promoted from the `.zs` marketing layer so
+   * chat code blocks can reference it) + the theme-aware syntax palette
+   * consumed by the `.hljs-*` overrides below. Light = github-light. */
+  --zs-code-str: #0f766e;
+  --hl-text: #1f2328;
+  --hl-comment: #6e7781;
+  --hl-keyword: #cf222e;
+  --hl-string: var(--zs-code-str);
+  --hl-number: #0550ae;
+  --hl-function: #8250df;
+  --hl-property: #0550ae;
+  --hl-builtin: #953800;
+}
+.dark {
+  --ambient-glow: oklch(from var(--primary) calc(l + 0.27) c h / 0.16);
+  --zs-accent: oklch(from var(--primary) calc(l + 0.27) c h);
+  --zs-accent-soft: oklch(from var(--primary) calc(l + 0.33) c h);
+  --zs-glow: oklch(from var(--primary) calc(l + 0.27) c h / 0.55);
+  --zs-glow-faint: oklch(from var(--primary) calc(l + 0.27) c h / 0.16);
+  --zs-glow-wash: oklch(from var(--primary) calc(l + 0.27) c h / 0.06);
+  --zs-warn: oklch(0.8 0.14 78);
+  --zs-line: rgba(255, 255, 255, 0.09);
+  --zs-line-2: rgba(255, 255, 255, 0.06);
+  /* Dark syntax palette = stock github-dark (kept "current"); string stays
+   * github-dark's #a5d6ff rather than --zs-code-str's brighter teal. */
+  --zs-code-str: #67e8c3;
+  --hl-text: #c9d1d9;
+  --hl-comment: #8b949e;
+  --hl-keyword: #ff7b72;
+  --hl-string: #a5d6ff;
+  --hl-number: #79c0ff;
+  --hl-function: #d2a8ff;
+  --hl-property: #79c0ff;
+  --hl-builtin: #ffa657;
+}
+.chat-ambient-glow {
+  background: radial-gradient(closest-side, var(--ambient-glow), transparent 65%);
+}
+
+/* Composer top-edge sheen (light mode only). A masked 1px gradient border that
+ * catches the cyan accent along the top rim — brightest at center, falling off
+ * to the sides and downward — so it reads as a specular highlight lit from
+ * above rather than a diffuse bloom. Contained to the card's own rounded edge,
+ * never bleeding onto the surrounding surface. Dark mode keeps its ambient
+ * glow and is left untouched (rule disabled under .dark below). */
+.composer-sheen::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: radial-gradient(
+    58% 130% at 50% 0%,
+    color-mix(in srgb, var(--primary) 70%, transparent),
+    transparent 60%
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.dark .composer-sheen::before {
+  display: none;
+}
+
+/* ============================ CODE BLOCKS ===============================
+ * Theme-aware fenced code blocks (Option B). github-dark.css (imported at the
+ * top of this file) supplies the dark token colors; these variable-driven
+ * overrides re-color every hljs token from the --hl-* palette so light mode
+ * renders a github-light scheme and dark stays github-dark. The container
+ * (.cb) owns the surface background + ring, so the inner .hljs background is
+ * cleared and code shows through the theme-aware surface. */
+.hljs {
+  color: var(--hl-text);
+  background: transparent;
+}
+.hljs-doctag,
+.hljs-keyword,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type,
+.hljs-variable.language_ {
+  color: var(--hl-keyword);
+}
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-title.function_ {
+  color: var(--hl-function);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-literal,
+.hljs-meta,
+.hljs-number,
+.hljs-operator,
+.hljs-variable,
+.hljs-selector-attr,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--hl-number);
+}
+.hljs-regexp,
+.hljs-string,
+.hljs-meta .hljs-string {
+  color: var(--hl-string);
+}
+.hljs-built_in,
+.hljs-symbol {
+  color: var(--hl-builtin);
+}
+.hljs-comment,
+.hljs-code,
+.hljs-formula {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.hljs-property {
+  color: var(--hl-property);
+}
+
+/* Container surface. Light by default; the .dark ancestor restores the
+ * github-dark island. --cb-* are local so both the inline block and the
+ * Expand drawer's code card inherit one source of truth. */
+.cb {
+  --cb-bg: #fbfcfe;
+  --cb-fg: var(--hl-text);
+  --cb-head: color-mix(in srgb, var(--muted) 80%, #fff);
+  --cb-line: var(--zs-line);
+  --cb-mut: #57606a;
+  --cb-btn-hover: rgba(0, 0, 0, 0.05);
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--cb-bg);
+  box-shadow:
+    0 0 0 1px var(--cb-line),
+    0 1px 2px rgba(0, 0, 0, 0.04);
+}
+.dark .cb {
+  --cb-bg: #0d1117;
+  --cb-head: #161b22;
+  --cb-line: rgba(255, 255, 255, 0.08);
+  --cb-mut: #8b949e;
+  --cb-btn-hover: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 0 1px var(--cb-line);
+}
+
+/* Header bar — touch only. Desktop keeps the legacy hover Copy button. */
+.cb-head {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 42px;
+  padding: 0 8px 0 14px;
+  background: var(--cb-head);
+  border-bottom: 1px solid var(--cb-line);
+}
+@media (pointer: coarse) {
+  .cb-head {
+    display: flex;
+  }
+  .cb-legacy-copy {
+    display: none;
+  }
+}
+.cb-lang {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+  color: var(--cb-mut);
+}
+.cb-acts {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.cb-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--cb-mut);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  transition:
+    background 0.15s var(--zs-ease),
+    color 0.15s var(--zs-ease);
+  -webkit-tap-highlight-color: transparent;
+}
+.cb-btn:active {
+  background: var(--cb-btn-hover);
+  color: var(--cb-fg);
+}
+.cb-btn.cb-btn-icon {
+  width: 32px;
+  padding: 0;
+  justify-content: center;
+}
+
+/* Legacy desktop hover Copy button — theme-aware against the code surface
+ * (was hard-coded zinc, which read as dark-mode chrome on the light surface).
+ * Positioning + reveal/focus utilities stay in the JSX className. */
+.cb-legacy-copy {
+  color: var(--cb-mut);
+}
+.cb-legacy-copy:hover {
+  background: var(--cb-btn-hover);
+  color: var(--cb-fg);
+}
+
+/* Body. Surface bg comes from the container; padding/overflow ride the
+ * code element (as github-dark does) so horizontal scroll keeps its inset. */
+.cb-body {
+  margin: 0;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre;
+  color: var(--cb-fg);
+  -webkit-overflow-scrolling: touch;
+}
+.cb-body.is-wrapped {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.cb-body > code,
+.cb-body > code.hljs,
+.cb-body > code:not(.hljs) {
+  display: block;
+  padding: 14px 16px;
+}
+
+/* Soft-wrap toggle "on" tint (Drawer footer outline Button). */
+.cb-wrap-on {
+  border-color: color-mix(in srgb, var(--primary) 55%, var(--border));
+  background: color-mix(in srgb, var(--primary) 9%, transparent);
+  color: var(--zs-accent-soft);
+}
+.cb-wrap-on:hover {
+  background: color-mix(in srgb, var(--primary) 14%, transparent);
+  color: var(--zs-accent-soft);
+}
+
+/* Model-picker flyout entrance: a 140ms transform-only nudge on the
+ * brand ease. Deliberately no opacity-from-0 entrances anywhere in the
+ * picker. */
+.mp-fly-in {
+  animation: mp-fly-in 140ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+.mp-fly-in-left {
+  animation: mp-fly-in-left 140ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@keyframes mp-fly-in {
+  from {
+    transform: translateX(-5px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes mp-fly-in-left {
+  from {
+    transform: translateX(5px);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mp-fly-in,
+  .mp-fly-in-left {
+    animation: none;
+  }
+}
+
+/* Model-detail operator pager — the pricing panel slides in from the travel
+ * direction each time the user pages to a new operator. Same brand ease as the fly-ins; a plain swap under reduced motion.
+ * `.mp-op-slide-r` = paged forward (next), `.mp-op-slide-l` = paged back. */
+.mp-op-slide-r {
+  animation: mp-op-slide-r 220ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+.mp-op-slide-l {
+  animation: mp-op-slide-l 220ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+@keyframes mp-op-slide-r {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@keyframes mp-op-slide-l {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .mp-op-slide-r,
+  .mp-op-slide-l {
+    animation: none;
+  }
+}
+
+/* Account recovery / migration (`/recover`) guided-journey motion. Keyframes
+ * + helper classes for the redesigned flow; tokens come from the theme above.
+ * Entrance + loop animations only run when motion is welcome — every helper
+ * falls back to its static end-state under prefers-reduced-motion: reduce. */
+@keyframes rx-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes rx-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 var(--zs-glow-faint);
+  }
+  50% {
+    box-shadow: 0 0 0 7px var(--zs-glow-faint);
+  }
+}
+/* One packet sweeps left → right: wire 1 over the first half, wire 2 over the
+ * second — a single pulse travelling old → sweep → new, not two at once. */
+@keyframes rx-packet-1 {
+  0% {
+    left: -26%;
+    opacity: 0;
+  }
+  6% {
+    opacity: 1;
+  }
+  44% {
+    left: 100%;
+    opacity: 1;
+  }
+  48%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes rx-packet-2 {
+  0%,
+  50% {
+    left: -26%;
+    opacity: 0;
+  }
+  56% {
+    opacity: 1;
+  }
+  94% {
+    left: 100%;
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Converting → stalled (and back) inside the funding "Converting to dollars"
+ * screen. A state change WITHIN one screen, not a screen change: the centered
+ * column keeps its box, and only the mark and the text/action stack replay, so
+ * it reads as a swap rather than a re-render. Shorter and shallower than
+ * rx-rise for the same reason. Under prefers-reduced-motion: reduce, neither
+ * class applies and the end state paints instantly. */
+@keyframes zs-swap-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .zs-swap-mark-in {
+    animation: zs-swap-rise 260ms var(--zs-ease) both;
+  }
+  .zs-swap-body-in {
+    animation: zs-swap-rise 320ms var(--zs-ease) both;
+  }
+  .rx-phase-rise {
+    animation: rx-rise 0.4s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+  .rx-node-pulse {
+    animation: rx-pulse 1.8s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  }
+  .rx-packet-1 {
+    animation: rx-packet-1 2.2s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  }
+  .rx-packet-2 {
+    animation: rx-packet-2 2.2s cubic-bezier(0.22, 0.61, 0.36, 1) infinite;
+  }
+}
+
+/* Onboarding "Fund your account" flow motion. The funded success check is a
+ * staged sequence: the primary disc pops in, the white check draws on (short
+ * down-stroke into the vertex, then the long up-stroke), and a faint ambient
+ * glow blooms in sync so it reads as the check igniting it. The minimized
+ * pill's active meter segment breathes. Every helper falls back to its static
+ * end-state under prefers-reduced-motion: reduce. */
+@keyframes zs-fund-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes zs-fund-draw {
+  from {
+    stroke-dashoffset: 30;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes zs-fund-bloom {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+@keyframes zs-pill-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.42;
+  }
+}
+/* Active step node's outer glow ring breathes by COLOR only — constant 4px
+ * spread, glow alpha fading in and out (same cadence as the minimized pill's
+ * meter pulse). The static 4px ring stays on the element as the reduced-motion
+ * fallback. */
+@keyframes zs-rail-node-pulse {
+  0%,
+  100% {
+    /* Trough dips below --zs-glow-faint for more contrast against the peak,
+     * so the (deliberately ghostly) peak still reads as a pulse. */
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--zs-glow-faint) 35%, transparent);
+  }
+  50% {
+    /* Gentle lift, not full --zs-glow — keeps the ring ghostly at its peak
+     * instead of reading as a solid cyan border. */
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--zs-glow) 45%, transparent);
+  }
+}
+/* Ambient bloom breathing loop. Global so the 404 page — which can render on
+ * any route — has it in scope. */
+@keyframes zs-breathe {
+  0%,
+  100% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.05);
+  }
+}
+/* Deposit-delta badge on the Balance & funds success screen — conventional
+ * "money in" green (used here ONLY; not a new system color). Light values on
+ * the default, dark override under .dark. The static colors + full visibility
+ * double as the reduced-motion fallback; the entry animation lives in the
+ * no-preference block below. */
+@keyframes zs-deposit-badge-in {
+  0% {
+    opacity: 0;
+    transform: translateY(11px) scale(0.92);
+  }
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+.zs-deposit-badge {
+  color: oklch(0.5 0.14 152);
+  background: oklch(0.5 0.14 152 / 0.09);
+  border-color: oklch(0.5 0.14 152 / 0.26);
+}
+.dark .zs-deposit-badge {
+  color: oklch(0.79 0.15 153);
+  background: oklch(0.79 0.15 153 / 0.11);
+  border-color: oklch(0.79 0.15 153 / 0.28);
+}
+
+/* Static end-states (also the reduced-motion fallback). */
+.zs-fund-check {
+  stroke-dasharray: 30;
+  stroke-dashoffset: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .zs-fund-disc {
+    animation: zs-fund-pop 0.42s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+  .zs-fund-check {
+    animation: zs-fund-draw 0.4s cubic-bezier(0.22, 0.61, 0.36, 1) 0.18s both;
+  }
+  .zs-fund-glow {
+    /* Matches the check's duration + delay so the glow ignites in lockstep with
+     * the stroke (the cyan check reads as the light source), rather than a
+     * slower bloom that lags behind it. */
+    animation: zs-fund-bloom 0.4s cubic-bezier(0.22, 0.61, 0.36, 1) 0.18s both;
+  }
+  .zs-pill-pulse {
+    animation: zs-pill-pulse 2.2s ease-in-out infinite;
+  }
+  .zs-rail-node-pulse {
+    animation: zs-rail-node-pulse 2.2s ease-in-out infinite;
+  }
+  /* Fades in + rises to land ≈ as the balance count-up is finishing, so the
+   * number ticks up and the "+$X" pill confirms it just after (CashApp-style).
+   * The delay is tuned to the count-up (~0.9s from mount). */
+  .zs-deposit-badge {
+    animation: zs-deposit-badge-in 0.55s cubic-bezier(0.22, 0.61, 0.36, 1) 0.6s both;
+  }
+}
+
+/* Free-trial "You're all set" flourish. Layered on top of the shared zs-fund-pop
+ * (sparkle) + zs-fund-bloom (glow) payoff: 3 cyan rings radiate outward and a
+ * 12-dot particle burst sprays from the sparkle — a celebratory beat unique to
+ * the free-trial finish (the funded screen keeps just the pop + glow). Both are
+ * purely decorative: same signature ease, and fully hidden under
+ * prefers-reduced-motion (the base pop/glow keep their static end-state). Each
+ * span is centered on the mark via left/top 50% + the translate(-50%,-50%) in
+ * the keyframe; particles then fly to their per-dot --dx/--dy vector. */
+@keyframes zs-as-ring {
+  from {
+    opacity: 0.3;
+    transform: translate(-50%, -50%) scale(0.5);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(2.4);
+  }
+}
+@keyframes zs-as-particle {
+  from {
+    opacity: 0.9;
+    transform: translate(-50%, -50%) translate(0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) translate(var(--dx), var(--dy)) scale(0.3);
+  }
+}
+/* Decorative-only: absent (not just static) when motion is reduced. */
+.zs-as-ring,
+.zs-as-particle {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .zs-as-ring {
+    animation: zs-as-ring 1.3s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+  .zs-as-particle {
+    animation: zs-as-particle 1.05s cubic-bezier(0.22, 0.61, 0.36, 1) both;
+  }
+}
+
+/* Built-in tool round activity (SPEC.md § 5.3.1 `action`). The node now
+ * closes each call out as it finishes, so a multi-search round genuinely
+ * resolves one row at a time; these helpers make that arrival legible
+ * instead of having rows and source chips pop in hard.
+ *
+ *  - zs-tool-chip-in: source chips rise + fade as they land. The per-chip
+ *    stagger is set inline via --zs-chip-i (index) so a round returning
+ *    five sources reads as a sweep rather than a block. Capped in JS so a
+ *    large result set never delays the last chip noticeably.
+ *  - zs-tool-label-in: the label crossfades on the in_progress → completed
+ *    flip, so "Searching for X" becoming "Searched for X" reads as a state
+ *    change rather than a text swap.
+ *
+ * Both fall back to their static end-state under prefers-reduced-motion,
+ * matching every other motion helper in this file. */
+@keyframes zs-tool-chip-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes zs-tool-label-in {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* A source favicon can land after its chip — the node fetches icons under a
+ * deadline, so a cold host resolves a beat late. Cross-fading in place reads
+ * as the chip resolving rather than the glyph glitching. */
+@keyframes zs-tool-icon-in {
+  from {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+/* Streaming caret: a soft bar at the end of the text while a reply streams,
+ * the only thing that moves while tokens arrive. Drawn
+ * after the reply's last line, which is the last paragraph or heading, the
+ * last item of a trailing list, or its paragraph in a loose list. A reply
+ * ending in a code block or table has no caret: a bar inside either would read
+ * as content. The wrapper's `data-caret` is set only while text is arriving.
+ * Static under reduced motion: still a position marker, just not a blinking
+ * one. */
+@keyframes zs-caret {
+  0%,
+  49% {
+    opacity: 1;
+  }
+  50%,
+  100% {
+    opacity: 0.15;
+  }
+}
+:is(
+  [data-caret='on'] > :is(p, h1, h2, h3, h4, h5, h6):last-child,
+  [data-caret='on'] > :is(ul, ol):last-child > li:last-child:not(:has(> :is(p, ul, ol))),
+  [data-caret='on'] > :is(ul, ol):last-child > li:last-child > p:last-child,
+  [data-caret='on'] > blockquote:last-child > p:last-child
+)::after {
+  content: '';
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--foreground);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(
+    [data-caret='on'] > :is(p, h1, h2, h3, h4, h5, h6):last-child,
+    [data-caret='on'] > :is(ul, ol):last-child > li:last-child:not(:has(> :is(p, ul, ol))),
+    [data-caret='on'] > :is(ul, ol):last-child > li:last-child > p:last-child,
+    [data-caret='on'] > blockquote:last-child > p:last-child
+  )::after {
+    animation: zs-caret 1s steps(1, end) infinite;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .zs-tool-chip-in {
+    animation: zs-tool-chip-in 260ms var(--zs-ease) both;
+    animation-delay: calc(var(--zs-chip-i, 0) * 45ms);
+  }
+  .zs-tool-label-in {
+    animation: zs-tool-label-in 200ms var(--zs-ease) both;
+  }
+  .zs-tool-icon-in {
+    animation: zs-tool-icon-in 200ms var(--zs-ease) both;
+  }
+}

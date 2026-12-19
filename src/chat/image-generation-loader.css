@@ -1,0 +1,302 @@
+/* Square skeleton loader shown while /v1/images/generations is in-flight.
+ *
+ * Three stacked conic-gradient layers share an animated `--angle` (custom
+ * @property) so a glow laps the perimeter: an outer halo behind the card,
+ * a masked 1.5px ring on the border, and a blurred inner highlight that
+ * "leaks" inward. A diagonal shimmer washes across the card surface.
+ *
+ * Theme: defaults to light; `.dark` ancestor flips surface tokens (shadcn
+ * convention, applied to <html> by lib/theme.ts). The `mono` palette
+ * adapts automatically — dark grays on white, light grays on black.
+ *
+ * Sizing is parent-driven (the consumer sets width/height); we enforce
+ * `aspect-ratio: 1` to keep the square. Override `--igl-radius` to match
+ * the surrounding image radius.
+ */
+
+.igl-root {
+  --igl-radius: 1rem; /* match Tailwind rounded-2xl on the resulting image */
+  --igl-border: 1.5px;
+  --igl-speed: 3s;
+  --igl-glow-strength: 0.05;
+  --igl-halo: 24px;
+
+  /* Palette defaults to indigo. Override via `palette` prop / data-palette
+   * attribute below, or set --igl-hue-a/b/c directly for a custom accent. */
+  --igl-hue-a: #7c8cff;
+  --igl-hue-b: #b07cff;
+  --igl-hue-c: #4ad4ff;
+  --igl-ring-peak: var(--igl-hue-b);
+
+  --igl-card: #ffffff;
+  --igl-card-2: #fafafa;
+  --igl-surface-highlight: rgba(255, 255, 255, 0);
+  --igl-surface-border: rgba(0, 0, 0, 0.08);
+  --igl-shadow-color: rgba(0, 0, 0, 0.08);
+  --igl-shimmer-color: rgba(0, 0, 0, 0.035);
+  --igl-ring-base: rgba(0, 0, 0, 0.06);
+  --igl-card-tint-a: rgba(0, 0, 0, 0.025);
+  --igl-card-tint-b: rgba(0, 0, 0, 0.018);
+
+  /* Sizing is consumer-driven via className (e.g. `aspect-square w-64`).
+   * Don't set width/height here — class-selector specificity ties with
+   * Tailwind utilities, and whichever loads later wins; this CSS loads
+   * after Tailwind and would silently override `w-64`. */
+  position: relative;
+  border-radius: var(--igl-radius);
+  isolation: isolate;
+}
+
+.dark .igl-root {
+  /* Hues stay constant across themes for colored palettes; only the
+   * ring's hot peak switches to white in dark mode to keep the lap visible.
+   * (Mono palette is the exception — its hues flip too; see below.) */
+  --igl-ring-peak: #ffffff;
+
+  --igl-card: #0f1014;
+  --igl-card-2: #14141b;
+  --igl-surface-highlight: rgba(255, 255, 255, 0.04);
+  --igl-surface-border: rgba(255, 255, 255, 0.02);
+  --igl-shadow-color: rgba(0, 0, 0, 0.6);
+  --igl-shimmer-color: rgba(255, 255, 255, 0.025);
+  --igl-ring-base: rgba(255, 255, 255, 0.05);
+  --igl-card-tint-a: rgba(255, 255, 255, 0.05);
+  --igl-card-tint-b: rgba(255, 255, 255, 0.03);
+}
+
+/* Palette presets — switch via `palette` prop on the component. */
+.igl-root[data-palette='indigo'] {
+  --igl-hue-a: #7c8cff;
+  --igl-hue-b: #b07cff;
+  --igl-hue-c: #4ad4ff;
+}
+.igl-root[data-palette='ember'] {
+  --igl-hue-a: #ff8a4c;
+  --igl-hue-b: #ff4f8a;
+  --igl-hue-c: #ffd166;
+}
+.igl-root[data-palette='forest'] {
+  --igl-hue-a: #4ade80;
+  --igl-hue-b: #22d3ee;
+  --igl-hue-c: #a3e635;
+}
+/* Mono adapts to the active theme — dark hues on white, light hues on dark.
+ * Good fit while the app sits on a neutral shadcn palette. */
+.igl-root[data-palette='mono'] {
+  --igl-hue-a: #525252;
+  --igl-hue-b: #1a1a1a;
+  --igl-hue-c: #737373;
+  --igl-ring-peak: var(--igl-hue-b);
+}
+.dark .igl-root[data-palette='mono'] {
+  --igl-hue-a: #cfcfd6;
+  --igl-hue-b: #ffffff;
+  --igl-hue-c: #9aa0aa;
+}
+
+/* Outer halo — blurred conic copy of the moving border behind everything. */
+.igl-root::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--igl-halo) * -1);
+  border-radius: calc(var(--igl-radius) + var(--igl-halo));
+  background: conic-gradient(
+    from var(--igl-angle, 0deg),
+    transparent 0deg,
+    transparent 140deg,
+    var(--igl-hue-c) 175deg,
+    var(--igl-hue-a) 200deg,
+    var(--igl-hue-b) 225deg,
+    transparent 260deg,
+    transparent 360deg
+  );
+  filter: blur(38px) saturate(140%);
+  opacity: calc(var(--igl-glow-strength) * 0.9);
+  z-index: -2;
+  animation: igl-spin var(--igl-speed) linear infinite;
+  will-change: transform, background;
+}
+
+.igl-card {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(120% 100% at 100% 0%, var(--igl-card-tint-a), transparent 55%),
+    radial-gradient(120% 100% at 0% 100%, var(--igl-card-tint-b), transparent 55%),
+    linear-gradient(180deg, var(--igl-card) 0%, var(--igl-card-2) 100%);
+  box-shadow:
+    inset 0 1px 0 var(--igl-surface-highlight),
+    inset 0 0 0 1px var(--igl-surface-border),
+    0 12px 32px -16px var(--igl-shadow-color);
+  overflow: hidden;
+}
+
+/* Slow diagonal shimmer wash across the card surface. */
+.igl-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 30%,
+    var(--igl-shimmer-color) 50%,
+    transparent 70%
+  );
+  transform: translateX(-100%);
+  animation: igl-shimmer var(--igl-speed) linear infinite;
+  animation-delay: calc(var(--igl-speed) * -0.3);
+}
+
+/* Crisp 1.5px conic-gradient ring on the perimeter. */
+.igl-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: var(--igl-border);
+  background: conic-gradient(
+    from var(--igl-angle, 0deg),
+    transparent 0deg,
+    var(--igl-ring-base) 90deg,
+    var(--igl-ring-base) 140deg,
+    var(--igl-hue-c) 175deg,
+    var(--igl-hue-a) 200deg,
+    var(--igl-ring-peak) 215deg,
+    var(--igl-hue-b) 230deg,
+    var(--igl-ring-base) 270deg,
+    var(--igl-ring-base) 360deg
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: igl-spin var(--igl-speed) linear infinite;
+  pointer-events: none;
+}
+
+/* Blurred conic copy traced just inside the border — "light leak" feel. */
+.igl-inner-light {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: var(--igl-glow-strength);
+}
+
+.igl-inner-light::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  background: conic-gradient(
+    from var(--igl-angle, 0deg),
+    transparent 0deg,
+    transparent 150deg,
+    var(--igl-hue-c) 180deg,
+    var(--igl-hue-a) 205deg,
+    var(--igl-hue-b) 230deg,
+    transparent 260deg,
+    transparent 360deg
+  );
+  filter: blur(14px);
+  animation: igl-spin var(--igl-speed) linear infinite;
+  -webkit-mask: radial-gradient(closest-side, transparent 62%, #000 92%);
+  mask: radial-gradient(closest-side, transparent 62%, #000 92%);
+}
+
+/* Intermediate render preview — a low-res latent image that fills the card
+ * behind the ring/progress while generation is in flight, so the image is
+ * seen resolving. Sits just above the card surface. */
+.igl-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+  z-index: 0;
+}
+
+/* Determinate progress overlay — shown only when a `progress` fraction is
+ * passed (operator sampling steps). The ambient glow keeps lapping as an
+ * activity cue; these layers add the "how far along" signal on top. */
+.igl-progress {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.igl-progress-pct {
+  font-variant-numeric: tabular-nums;
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--igl-hue-b);
+  opacity: 0.75;
+}
+
+.igl-progress-track {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 14%;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--igl-ring-base);
+  overflow: hidden;
+}
+
+.igl-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--igl-hue-a), var(--igl-hue-b), var(--igl-hue-c));
+  transition: width 220ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .igl-progress-fill {
+    transition: none;
+  }
+}
+
+@property --igl-angle {
+  syntax: '<angle>';
+  initial-value: 0deg;
+  inherits: false;
+}
+
+@keyframes igl-spin {
+  to {
+    --igl-angle: 360deg;
+  }
+}
+
+/* Animating `--igl-angle` is baseline across Chrome 85+, Safari 16.4+, and
+ * Firefox 128+. Browsers older than that render a static glow (graceful) —
+ * no transform fallback, which would spin the masked square box in place
+ * (visibly broken on iOS, since WebKit lacks the Paint API the old
+ * `@supports not (background: paint())` query keyed off of). */
+
+@keyframes igl-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .igl-root::before,
+  .igl-ring,
+  .igl-inner-light::before,
+  .igl-card::before {
+    animation: none !important;
+  }
+}

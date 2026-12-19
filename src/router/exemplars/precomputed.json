@@ -1,0 +1,35 @@
+{
+  "modelId": "Xenova/all-MiniLM-L6-v2",
+  "pooling": "mean",
+  "normalize": true,
+  "embeddingDim": 384,
+  "totalExemplars": 207,
+  "routes": [
+    {
+      "routeId": "text-general",
+      "offset": 0,
+      "count": 87
+    },
+    {
+      "routeId": "text-code",
+      "offset": 33408,
+      "count": 30
+    },
+    {
+      "routeId": "text-reasoning",
+      "offset": 44928,
+      "count": 30
+    },
+    {
+      "routeId": "image-generation-new",
+      "offset": 56448,
+      "count": 30
+    },
+    {
+      "routeId": "image-generation-edit",
+      "offset": 67968,
+      "count": 30
+    }
+  ],
+  "generatedAt": "2026-06-15T05:27:33.475Z"
+}

@@ -1,0 +1,38 @@
+# A change to these paths requests the code owner's review. The `main` ruleset
+# requires no approval, so this routes review rather than blocking a merge.
+# Each path either runs in CI or at deploy, decides what the browser trusts or
+# signs, sets the headers every page is served with, or instructs the coding
+# agents that work in this repo.
+
+# Runs in CI or at deploy, or decides what the bundle contains.
+/.github/                               @drichar
+/scripts/                               @drichar
+/package.json                           @drichar
+/pnpm-lock.yaml                         @drichar
+/pnpm-workspace.yaml                    @drichar
+/vite.config.ts                         @drichar
+/vercel.json                            @drichar
+
+# Key custody, and what the worker will sign.
+/src/auth/session-worker.ts             @drichar
+/src/auth/session-worker-dedicated.ts   @drichar
+/src/auth/worker-protocol.ts            @drichar
+/src/connect/tombstone-rule.ts          @drichar
+/src/connect/origin-policy.ts           @drichar
+
+# The relay privacy gate and the TEE gates around the SDK's verifier.
+/src/operators/relay-decision.ts        @drichar
+/src/operators/tee-allowlist.ts         @drichar
+/src/operators/tee-attestation.ts       @drichar
+/src/operators/tee-recheck.ts           @drichar
+/src/operators/tee-verify.ts            @drichar
+/src/connectors/seal-gate.ts            @drichar
+
+# Agent instructions, which a coding agent follows as written, and the rules
+# and reporting route this repo publishes.
+AGENTS.md                               @drichar
+CLAUDE.md                               @drichar
+.claude/                                @drichar
+/CONTRIBUTING.md                        @drichar
+/REVIEW.md                              @drichar
+/SECURITY.md                            @drichar

@@ -1,0 +1,55 @@
+name: Bug report
+description: Something in the chat app doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Don't include your recovery phrase, passkey details or private keys. A security
+        vulnerability goes to the Security tab, not here.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open …
+        2. Click …
+    validations:
+      required: true
+  - type: dropdown
+    id: rail
+    attributes:
+      label: Payment rail
+      description: The account's rail is in Settings → Account.
+      options:
+        - Algorand
+        - Solana
+        - Not signed in
+        - Not sure
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and OS
+      placeholder: Chrome 143 on macOS 15
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: When it happened
+      description: Date and time with your time zone, so it can be matched to a deploy.
+  - type: textarea
+    id: console
+    attributes:
+      label: Console errors
+      description: Anything red in the browser's developer console, if you can get it.
+      render: text

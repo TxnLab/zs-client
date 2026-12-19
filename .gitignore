@@ -1,0 +1,25 @@
+node_modules
+.DS_Store
+dist
+dist-ssr
+tsconfig.tsbuildinfo
+*.local
+.env
+.nitro
+.tanstack
+.wrangler
+.output
+.vinxi
+__unconfig*
+todos.json
+.idea
+.vercel
+.run/
+.claude/settings.local.json
+
+# Router-eval harness: raw datasets, synthetic/labelled outputs, per-record
+# results, and cross-cluster error dumps stay out of the tree (licence
+# discipline). Aggregate results under scripts/router-eval/results/ ARE
+# committed.
+scripts/router-eval/data/
+

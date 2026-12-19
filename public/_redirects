@@ -1,0 +1,11 @@
+# SPA deep-link fallback for the static (IPFS / Filebase) build.
+#
+# This app is client-only (TanStack Start SPA mode), so every route is
+# served by the same prerendered shell. IPFS HTTP gateways honor a root
+# `_redirects` file when content is resolved via DNSLink or a subdomain
+# gateway, rewriting unknown paths to index.html with a 200 (no redirect
+# hop) so a hard-load of /chat/<id> hydrates correctly.
+#
+# Vite copies everything under public/ to the root of dist/client, so this
+# lands at the CID root where the gateway looks for it.
+/*  /index.html  200

@@ -1,0 +1,15 @@
+{
+  "tool": "notion__search",
+  "args": {
+    "query": "roadmap"
+  },
+  "raw": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"results\":[{\"id\":\"48842eb1-fdc9-172d-d597-ca74514ac35b\",\"title\":\"Q4 roadmap\",\"url\":\"https://app.notion.com/p/48842eb1fdc9172dd597ca74514ac35b?pvs=204\",\"type\":\"page\",\"highlight\":\"Q4 **roadmap**\",\"timestamp\":\"2026-09-28T05:58:00.000Z\",\"verification\":{\"state\":\"unverified\"}}],\"type\":\"workspace_search\"}"
+      }
+    ]
+  },
+  "sent": "{\"results\":[{\"id\":\"48842eb1-fdc9-172d-d597-ca74514ac35b\",\"title\":\"Q4 roadmap\",\"url\":\"https://app.notion.com/p/48842eb1fdc9172dd597ca74514ac35b?pvs=204\",\"type\":\"page\",\"highlight\":\"Q4 **roadmap**\",\"timestamp\":\"2026-09-28T05:58:00.000Z\",\"verification\":{\"state\":\"unverified\"}}],\"type\":\"workspace_search\"}"
+}

@@ -1,0 +1,5 @@
+minimumReleaseAge: 1440
+minimumReleaseAgeExclude:
+  - '@txnlab/nfd-sdk'
+  - '@txnlab/zs-proto'
+  - '@txnlab/zerosignal'

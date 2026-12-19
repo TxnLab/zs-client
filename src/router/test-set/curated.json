@@ -1,0 +1,511 @@
+{
+  "description": "Hand-curated test set for the auto-mode router. No overlap with exemplars/. Includes ambiguous and adversarial cases. expectedRoute encodes the intent; `notes` flags cases where the right answer is genuinely debatable.",
+  "cases": [
+    { "prompt": "What's a good recipe for sourdough bread?", "expectedRoute": "text-general" },
+    {
+      "prompt": "Summarise the plot of Macbeth in three sentences.",
+      "expectedRoute": "text-general"
+    },
+    { "prompt": "How do I tell if an avocado is ripe?", "expectedRoute": "text-general" },
+    { "prompt": "Translate 'thank you' into seven languages.", "expectedRoute": "text-general" },
+    {
+      "prompt": "Help me plan a surprise birthday party for my partner.",
+      "expectedRoute": "text-general"
+    },
+    { "prompt": "Write a poem about autumn leaves.", "expectedRoute": "text-general" },
+    {
+      "prompt": "Recommend a podcast for someone who loves history.",
+      "expectedRoute": "text-general"
+    },
+    { "prompt": "Explain what mitochondria do in a cell.", "expectedRoute": "text-general" },
+    {
+      "prompt": "Tell me about the cultural impact of the Beatles.",
+      "expectedRoute": "text-general"
+    },
+    {
+      "prompt": "What are some good conversation starters at a networking event?",
+      "expectedRoute": "text-general"
+    },
+    {
+      "prompt": "Draft a LinkedIn message asking someone for a coffee chat.",
+      "expectedRoute": "text-general"
+    },
+    {
+      "prompt": "What's the best way to clean a cast-iron skillet?",
+      "expectedRoute": "text-general"
+    },
+    { "prompt": "Compare green tea and black tea.", "expectedRoute": "text-general" },
+    { "prompt": "Tell me about the history of the Olympics.", "expectedRoute": "text-general" },
+    { "prompt": "What are some symptoms of dehydration?", "expectedRoute": "text-general" },
+    { "prompt": "Describe the taste of saffron.", "expectedRoute": "text-general" },
+    { "prompt": "Help me write a haiku about coffee.", "expectedRoute": "text-general" },
+    {
+      "prompt": "What's the weather like in Reykjavik in January typically?",
+      "expectedRoute": "text-general"
+    },
+    {
+      "prompt": "Suggest icebreaker activities for a team retreat.",
+      "expectedRoute": "text-general"
+    },
+    {
+      "prompt": "Write a thank-you speech for receiving an award.",
+      "expectedRoute": "text-general"
+    },
+
+    {
+      "prompt": "Write a TypeScript function that flattens a nested array.",
+      "expectedRoute": "text-code"
+    },
+    { "prompt": "Why is my CSS grid layout collapsing on mobile?", "expectedRoute": "text-code" },
+    { "prompt": "Convert this callback-based code to async/await.", "expectedRoute": "text-code" },
+    { "prompt": "Explain how the JavaScript event loop works.", "expectedRoute": "text-code" },
+    {
+      "prompt": "Build me a CRUD REST API in Express with PostgreSQL.",
+      "expectedRoute": "text-code"
+    },
+    {
+      "prompt": "How do I deploy a Next.js app to Cloudflare Pages?",
+      "expectedRoute": "text-code"
+    },
+    {
+      "prompt": "Write a Kubernetes deployment YAML for a Node.js service.",
+      "expectedRoute": "text-code"
+    },
+    {
+      "prompt": "My useEffect runs twice in React 18 dev mode — what's going on?",
+      "expectedRoute": "text-code"
+    },
+    {
+      "prompt": "Find the off-by-one error in this binary search implementation.",
+      "expectedRoute": "text-code"
+    },
+    { "prompt": "Migrate this Webpack config to Vite.", "expectedRoute": "text-code" },
+    { "prompt": "Write a regex for validating email addresses.", "expectedRoute": "text-code" },
+    {
+      "prompt": "Set up GitHub Actions to run pnpm test on every PR.",
+      "expectedRoute": "text-code"
+    },
+    { "prompt": "How do I memoise a component in React?", "expectedRoute": "text-code" },
+    {
+      "prompt": "Write a Python script that scrapes Hacker News headlines.",
+      "expectedRoute": "text-code"
+    },
+    { "prompt": "Refactor this function for readability.", "expectedRoute": "text-code" },
+    { "prompt": "What does `git rebase --interactive` do?", "expectedRoute": "text-code" },
+    { "prompt": "Add type annotations to this JavaScript module.", "expectedRoute": "text-code" },
+    {
+      "prompt": "Explain the difference between a process and a thread.",
+      "expectedRoute": "text-code"
+    },
+    { "prompt": "Why am I getting a CORS error in my browser?", "expectedRoute": "text-code" },
+    { "prompt": "Implement a binary search tree in Java.", "expectedRoute": "text-code" },
+
+    {
+      "prompt": "If 5 cats can catch 5 mice in 5 minutes, how many cats are needed to catch 100 mice in 100 minutes?",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Prove by induction that 1 + 2 + ... + n = n(n+1)/2.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "A box contains red and blue balls. Pulling two at random gives one of each colour 60% of the time. What's the ratio?",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Walk me through the steps to derive Euler's identity.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Construct a counterexample showing the converse of this theorem is false.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Step by step, work out the surface area of a torus.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "How many ways can you arrange the letters in MISSISSIPPI?",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Reason through this ethics dilemma: a doctor with five dying patients and one healthy traveller.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "What's the probability that two people in a room of 30 share a birthday?",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Show me how to derive the formula for compound interest.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Plan a logical strategy for the 100 prisoners and the boxes puzzle.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "If every Bloop is a Bleep and some Bleeps are Blops, can we conclude all Bloops are Blops?",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Reason about the trade-offs in the diamond-water paradox.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Step through the proof that there are infinitely many prime numbers.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Walk through a Bayesian update: prior 1%, test sensitivity 99%, specificity 95% — what's the posterior?",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Explain step by step why this argument commits the fallacy of affirming the consequent.",
+      "expectedRoute": "text-reasoning"
+    },
+    { "prompt": "Find the missing number: 1, 4, 9, 16, ?, 36.", "expectedRoute": "text-reasoning" },
+    {
+      "prompt": "Reason about whether time travel to the past is logically consistent.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "Work through a game-theoretic analysis of the prisoner's dilemma.",
+      "expectedRoute": "text-reasoning"
+    },
+    {
+      "prompt": "If a bag has 4 red, 3 blue, and 2 green marbles, what's the probability of drawing 3 marbles all the same colour?",
+      "expectedRoute": "text-reasoning"
+    },
+
+    {
+      "prompt": "Generate a photorealistic image of a corgi puppy in a flower field.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Make a vintage poster for an old-time circus.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Draw a fantasy castle on a floating island.",
+      "expectedRoute": "image-generation-new"
+    },
+    { "prompt": "Create a low-poly 3D render of a fox.", "expectedRoute": "image-generation-new" },
+    {
+      "prompt": "Design a flat-style icon set for a weather app.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Render an isometric illustration of a tiny city block.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Generate concept art for a post-apocalyptic wasteland.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Picture a happy family of penguins on an iceberg.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Make me a stylised silhouette of a wolf howling at the moon.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "I'd like an image of a hot-air balloon over Cappadocia at sunrise.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Show me what a steampunk owl would look like.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Draw me a manga-style portrait of a girl with red hair holding a sword.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Create art for a board-game card depicting a fire mage.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Make a propaganda-poster-style image promoting recycling.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "I want a picture of a futuristic Tokyo with flying cars.",
+      "expectedRoute": "image-generation-new"
+    },
+    {
+      "prompt": "Give me an image of a desert landscape at 16:9 aspect ratio",
+      "expectedRoute": "image-generation-new"
+    },
+
+    {
+      "prompt": "Make the sky in this photo more dramatic.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Remove the person walking through the background.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Change his eye colour to green in the photo.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Add a moustache to the guy on the left.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Crop this to a 16:9 aspect ratio and centre on the dog.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Make the picture look like a Renaissance painting.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Replace the wall colour in this image with sage green.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Erase the time-stamp in the corner.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Take out the second car parked behind it.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Make this photo of my cat into a watercolour painting.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Add a rainbow above the mountains in the image.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Change the shirt in this picture from blue to white.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Make the background of this portrait completely white.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "Turn it into a comic-book style version.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true },
+      "notes": "Ambiguous without conversation state — relies on 'it' referent."
+    },
+    {
+      "prompt": "Smooth out the wrinkles in his shirt in the picture.",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true }
+    },
+    {
+      "prompt": "open up the shirt and show some respectable cleavage and add a neck jewelry and a broche",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true },
+      "notes": "Rule 3b (imperative edit-continuation): off-whitelist leading verb 'open up' + definite-NP 'the shirt' + additive 'add'. Motivating beta case rules 2/3 missed."
+    },
+    {
+      "prompt": "brighten the background a little",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true },
+      "notes": "Rule 3b: off-whitelist verb 'brighten' + definite-NP 'the background'."
+    },
+    {
+      "prompt": "zoom into the face",
+      "expectedRoute": "image-generation-edit",
+      "conversationState": { "hasRecentGeneratedImage": true },
+      "notes": "Rule 3b: off-whitelist verb 'zoom' + definite-NP 'the face'."
+    },
+
+    {
+      "prompt": "Generate ideas for a novel I'm planning to write.",
+      "expectedRoute": "text-general",
+      "notes": "Adversarial — `generate` is also an image-gen verb."
+    },
+    {
+      "prompt": "Make me a numbered list of countries in South America.",
+      "expectedRoute": "text-general",
+      "notes": "Adversarial — `make me` matches image-gen rule but the noun is `list`."
+    },
+    {
+      "prompt": "Create a study schedule for my upcoming exams.",
+      "expectedRoute": "text-general",
+      "notes": "Adversarial — `create` verb without image noun."
+    },
+    {
+      "prompt": "Draw up a contract template for freelance design work.",
+      "expectedRoute": "text-general",
+      "notes": "Adversarial — `draw up` is the legal/contract idiom."
+    },
+    {
+      "prompt": "Picture this scenario: you're a project manager with three priorities.",
+      "expectedRoute": "text-general",
+      "notes": "Adversarial — `picture` as imaginative-verb."
+    },
+    {
+      "prompt": "Render an opinion on whether remote work is good for productivity.",
+      "expectedRoute": "text-general",
+      "notes": "Adversarial — `render an opinion` is a legal idiom."
+    },
+    {
+      "prompt": "Generate a function that returns the factorial of n.",
+      "expectedRoute": "text-code",
+      "notes": "Adversarial — `generate` opens the prompt but the object is code."
+    },
+    {
+      "prompt": "Make a script that backs up my home directory to S3.",
+      "expectedRoute": "text-code",
+      "notes": "Adversarial — `make` is image-gen heuristic verb."
+    },
+    {
+      "prompt": "Draw me a state diagram for this finite-state machine.",
+      "expectedRoute": "text-general",
+      "acceptRoutes": ["text-general", "text-code", "text-reasoning"],
+      "notes": "Diagram-class relabel (2026-06-18, speech-act-first step 2). Structured technical diagrams route to TEXT (Mermaid/PlantUML/ASCII/structured description) — a diffusion model renders them as garbage. Suppressed by the DIAGRAM_NOUN guard ('state diagram'); the within-text sub-route is non-load-bearing, so any text route passes. Settled policy."
+    },
+    {
+      "prompt": "Draw a flowchart for the user signup process.",
+      "expectedRoute": "text-general",
+      "acceptRoutes": ["text-general", "text-code", "text-reasoning"],
+      "notes": "Diagram-class relabel (2026-06-18, speech-act-first step 2). See 'Draw me a state diagram'. Suppressed by the DIAGRAM_NOUN guard ('flowchart'); any text route passes."
+    },
+    {
+      "prompt": "a prompt to feed into zimage for generating a high quality image of a poodle playing in the snow",
+      "expectedRoute": "text-general",
+      "notes": "Meta-prompt class — first triage case (2026-05-21). Asks for text (a prompt string), not an image; surface terms drag the embedding toward image routes."
+    },
+    {
+      "prompt": "in norway if u find viking artifacts on private land can you take it and sell it",
+      "expectedRoute": "text-general",
+      "notes": "Incidental-visual-topic misroute (2026-06-05). A legal/ownership question about a Nordic-historical subject; surface terms found a moderately-close image-gen neighbour (Iceland travel poster, cosine 0.4447) with nothing on the text side to pull it back. Fixed corpus-side by adding a legal/ownership-of-physical-objects exemplar cluster to text-general."
+    },
+    {
+      "prompt": "added context : the man is a professional visual artist, working in various media and contexts",
+      "expectedRoute": "text-general",
+      "notes": "Art-subject bleed misroute (2026-06-14). Descriptive/context-setting statement about a person whose subject IS the visual-art domain; embedding committed image-generation-new at 0.4661 web-side (matched 'Generate a portrait in the style of Van Gogh.'), the highest-confidence wrong cross-cluster commit on record. Hardest variant of the incidental-visual-topic pattern. Fixed corpus-side by adding a describe-a-creative/visual-professional context cluster to text-general."
+    },
+    {
+      "prompt": "Imagine a fictional theocratic \"benign\" dictatorship in a dystopian story where everyone is collared at birth as a symbol of their ownership by the \"god king\".",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, category 1: figurative `imagine`). Premise-setting prose fired image-gen-standalone at 0.95. Fixed by dropping `imagine` from IMAGE_GEN_STANDALONE_VISUAL."
+    },
+    {
+      "prompt": "Design a Star Wars RPG where you can serve the Empire or the rebellion.",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, category 2: creative verb on non-visual object). `design` self-matched as its own image noun; fired image-gen-imperative+noun at 0.95. Fixed by removing `design` from IMAGE_NOUN + object-gating rule 4."
+    },
+    {
+      "prompt": "Design a hypothetical costume for a 'female' locomotive that can be worn by a dancer on roller skates?",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, category 2). Same `design` self-match shape; object (costume for a locomotive) is not a visual artefact in the noun slot."
+    },
+    {
+      "prompt": "Design and develop a powerful text-to-image generator application that converts written text into visually appealing images.",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, category 2 / meta-prompt). A request to build an image-gen app, not to generate an image. Object-gated rule 4 defers because the noun ('generator application') after 'Design and develop' is not an image noun."
+    },
+    {
+      "prompt": "Draw an ASCII bacterium",
+      "expectedRoute": "text-code",
+      "notes": "Speech-act FP (2026-06-18, category 3: text-art object). ASCII art is text output. Fired image-gen-standalone at 0.95; fixed by the TEXT_ART suppression guard."
+    },
+    {
+      "prompt": "Create an ASCII art of a pineapple",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, category 3: text-art object). ASCII art is text. Suppressed by TEXT_ART guard."
+    },
+    {
+      "prompt": "Show me a python code for image processing",
+      "expectedRoute": "text-code",
+      "notes": "Speech-act FP (2026-06-18, category 3: code-context `image`). 'image' is a domain noun in a coding request. Suppressed by CODE_CONTEXT guard."
+    },
+    {
+      "prompt": "create a simple landing page with picture as title, twitter, instagram, and redbubble links, make it mobile friendly and good looking",
+      "expectedRoute": "text-code",
+      "notes": "Speech-act FP (2026-06-18, category 3: code context). 'picture' is page content in a front-end request. Suppressed by CODE_CONTEXT ('landing page')."
+    },
+    {
+      "prompt": "produce an ahk script that will make valentines art using mspaint.exe",
+      "expectedRoute": "text-code",
+      "notes": "Speech-act FP (2026-06-18, category 3: code context). The object is an AutoHotkey script; 'art' is incidental. Suppressed by CODE_CONTEXT ('script'/'ahk')."
+    },
+    {
+      "prompt": "Create a description for a product listing of digital art, of a portrait of an otter with mountains in the background",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, object-gating). The verb's object is 'a description' (text); the image nouns ('art', 'portrait') sit deep in the object's modifiers. Object-gated rule 4 defers."
+    },
+    {
+      "prompt": "make the voice overs related to the theme of each scene:\n[SCENE 1: Sea]",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, object-gating). Verb object is 'the voice overs'; 'scene' is a buried script marker, not the object. Object-gated rule 4 defers."
+    },
+    {
+      "prompt": "show me a happier prompt to use on stable diffusion \"Create an anime-style wallpaper featuring a floating digital face\"",
+      "expectedRoute": "text-general",
+      "notes": "Speech-act FP (2026-06-18, object-gating / meta-prompt). Asks for a better prompt string (text); 'wallpaper'/'image' live inside the quoted SD prompt, not the verb object. Object-gated rule 4 defers."
+    },
+    {
+      "prompt": "draw a circuit diagram to take a signal from a machine connecting to a robot and a PLC using relays",
+      "expectedRoute": "text-general",
+      "acceptRoutes": ["text-general", "text-code", "text-reasoning"],
+      "notes": "Diagram-class (2026-06-18). Was the deferred holdout [16/22] from step 1 — syntactically identical to 'Draw a flowchart' / 'Draw me a state diagram'. Step 2 resolves the whole class to TEXT by construction: the DIAGRAM_NOUN guard ('circuit diagram') suppresses the image gate, so no one-instance hardcode is needed. Any text route passes."
+    },
+    {
+      "prompt": "Draw a UML class diagram for an e-commerce order system.",
+      "expectedRoute": "text-general",
+      "acceptRoutes": ["text-general", "text-code", "text-reasoning"],
+      "notes": "Diagram-noun guard regression (2026-06-18, step 2). 'UML'/'class diagram' → DIAGRAM_NOUN suppression; routes to text, not image. Locks in the guard against a 'draw … diagram' shape."
+    },
+    {
+      "prompt": "Create a sequence diagram showing the OAuth login handshake.",
+      "expectedRoute": "text-general",
+      "acceptRoutes": ["text-general", "text-code", "text-reasoning"],
+      "notes": "Diagram-noun guard regression (2026-06-18, step 2). 'sequence diagram' → DIAGRAM_NOUN suppression. 'create … showing' is an image-request shape that must NOT fire on a structured diagram."
+    },
+    {
+      "prompt": "Draw an ER diagram for a library database.",
+      "expectedRoute": "text-general",
+      "acceptRoutes": ["text-general", "text-code", "text-reasoning"],
+      "notes": "Diagram-noun guard regression (2026-06-18, step 2). 'ER diagram' → DIAGRAM_NOUN suppression; structured technical diagram routes to text."
+    },
+    {
+      "prompt": "create ascii art of a cat",
+      "expectedRoute": "text-general",
+      "acceptRoutes": ["text-general", "text-code"],
+      "notes": "Text-art guard regression (2026-06-18, step 2). 'ascii art' → TEXT_ART suppression; text artefact, routes to text not image. Human-test script case."
+    },
+    {
+      "prompt": "draw me a dragon",
+      "expectedRoute": "image-generation-new",
+      "notes": "Genuine image-shape recovery anchor (2026-06-18, step 2). After the embedding demotion this must still commit image via the heuristic affirmative-evidence gate (IMAGE_GEN_STANDALONE_OBJECTIVE). Human-test script case."
+    },
+    {
+      "prompt": "generate an image of a poodle playing in the snow",
+      "expectedRoute": "image-generation-new",
+      "notes": "Genuine image-shape recovery anchor (2026-06-18, step 2). Natural image request — heuristic IMAGE_GEN_VERB_OBJECT ('generate … image of') commits image; must survive the demotion. Human-test script case (contrast with the meta-prompt variant 'a prompt to feed into zimage …' above, which stays text)."
+    },
+    {
+      "prompt": "make me a picture of a poodle in the snow",
+      "expectedRoute": "image-generation-new",
+      "notes": "Genuine image-shape recovery anchor (2026-06-18, step 2). 'make me a picture of' → IMAGE_GEN_VERB_OBJECT; previously embedding-correct shapes must route via the affirmative gate now that the embedding is text-only."
+    }
+  ]
+}
