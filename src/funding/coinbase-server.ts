@@ -9,7 +9,7 @@ export type CoinbaseSessionToken = {
 }
 
 export const getCoinbaseSessionToken = createServerFn({ method: 'POST' })
-  .inputValidator((input: unknown): { account: string } => {
+  .validator((input: unknown): { account: string } => {
     if (
       typeof input !== 'object' ||
       input === null ||
