@@ -1,4 +1,7 @@
-@import 'tailwindcss';
+/* Scan src/ alone for class names. Left to itself Tailwind reads every file in
+ * the checkout git doesn't ignore, so a stray one adds rules to the bundle and
+ * a rebuild misses the published IPFS CID. */
+@import 'tailwindcss' source('.');
 @import 'tw-animate-css';
 @import 'shadcn/tailwind.css';
 @import '@fontsource-variable/figtree';

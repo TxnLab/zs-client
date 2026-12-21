@@ -1,5 +1,5 @@
 // The returning-user hint: a non-secret `zs:app` localStorage key the
-// marketing site (zerosignal-website, on the same origin)
+// marketing site (zs-website, on the same origin)
 // reads before paint to swap its CTA and bounce a returning user from `/` to
 // `/chat`. Marketing may not open our IndexedDB (opening creates an empty DB)
 // or connect to the SharedWorker, so the app publishes the one fact it can act
