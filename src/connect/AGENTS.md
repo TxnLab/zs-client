@@ -263,7 +263,7 @@ names.
     it there; the app's full policy is report-only and enforces nothing;
   - the site sends no `Cross-Origin-Opener-Policy`, which would null
     `window.opener`. That test reads only this repo's `vercel.json`: served
-    from zerosignal.ai, `/connect` also takes `zerosignal-website`'s headers,
+    from zerosignal.ai, `/connect` also takes `zs-website`'s headers,
     and that repo's `vercel-config.test.ts` holds the same rule there.
 - `VITE_ZS_CONNECT_ORIGINS` — which app origins may connect: a comma-separated
   list of exact origins (`https://app.example.com`), or `*` for any, which is

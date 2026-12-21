@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { clearAppHint, readAppHint, reconcileAppHint, writeAppHint } from './app-hint'
 
-// The key and value shape are a contract with zerosignal-website's inline
-// reader, so these assert the
-// raw stored string, not just a round-trip through our own reader.
+// The key and value shape are a contract with zs-website's inline reader, so
+// these assert the raw stored string, not just a round-trip through our own
+// reader.
 const KEY = 'zs:app'
 
 describe('app-hint', () => {

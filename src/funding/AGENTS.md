@@ -85,7 +85,7 @@ host by its /64) and in all, shared across the deployments served. The
 credential id is the caller's word, so its cap only rations honest users; the
 IP and total caps are what bound a sybil. Nothing calls the routes yet: the
 client's Solana `Config` sets no `freeCredits`. On zerosignal.ai they also need their
-rewrite lines in `zerosignal-website/vercel.json` (Deployment notes below). It
+rewrite lines in `zs-website/vercel.json` (Deployment notes below). It
 shares the sponsor faucet's `TURNSTILE_SECRET`, `SPONSOR_HASH_SECRET` and KV,
 and answers 503 unless those and the vars below are set. Full prose in
 `.env.example`.

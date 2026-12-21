@@ -31,7 +31,7 @@ const OG_DESCRIPTION =
 const SITE_ORIGIN = 'https://zerosignal.ai'
 // Served by the marketing front project, not by this app: root files are not
 // on its proxy allowlist, so this repo's public/og-image.jpg never answers this
-// URL. Renaming the image means shipping it in zerosignal-website first.
+// URL. Renaming the image means shipping it in zs-website first.
 const OG_IMAGE = `${SITE_ORIGIN}/og-image.jpg`
 
 export const Route = createRootRoute({

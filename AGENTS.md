@@ -285,11 +285,11 @@ compare CIDs. Anything that puts a build time, a path or another
 per-machine value into `dist/client` breaks that.
 
 **zerosignal.ai is fronted by the marketing project, not by this app.** The
-Astro site `zerosignal-website` owns the domain and proxies a hand-maintained
+Astro site `zs-website` owns the domain and proxies a hand-maintained
 list of this app's paths to it. Two consequences:
 
 - **Adding a public route here means adding a rewrite line in
-  `zerosignal-website/vercel.json`.** Without it the route works on the Vercel
+  `zs-website/vercel.json`.** Without it the route works on the Vercel
   host and 404s on zerosignal.ai. Say so in the PR; a maintainer adds the line.
 - **Link to a marketing-owned path only through `src/lib/marketing-links.ts`**
   (`<MarketingLink>`, `<SiteLink>`, `leaveForMarketing`). Those navigations

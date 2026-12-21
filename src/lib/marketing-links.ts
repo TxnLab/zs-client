@@ -1,7 +1,7 @@
 /**
  * The paths the marketing front project owns on zerosignal.ai.
  *
- * `zerosignal-website` (Astro) sits in front of the
+ * `TxnLab/zs-website` (Astro) sits in front of the
  * domain and proxies only an allowlist of app routes back to this SPA (its
  * `vercel.json` `rewrites` — the other half of this seam). Everything below is
  * served by marketing, so a router transition to one of them renders nothing
@@ -9,9 +9,9 @@
  * through `marketingHref` / `leaveForMarketing` / `<MarketingLink>`;
  * `marketing-links.test.ts` fails on a router `to` aimed at one of them.
  *
- * The legal pages joined the set when zerosignal-website#3 made them static
- * Astro pages. This app no longer has routes for them: its `vercel.json` 301s
- * `/terms` and `/privacy-policy` to zerosignal.ai on every host it serves.
+ * The legal pages are in the set because they are static Astro pages there.
+ * This app has no routes for them: its `vercel.json` 301s `/terms` and
+ * `/privacy-policy` to zerosignal.ai on every host it serves.
  */
 export const MARKETING_PATHS = [
   '/',

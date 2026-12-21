@@ -191,8 +191,8 @@ git checkout <commitSha>
 # pnpm comes from package.json's packageManager.
 pnpm install --frozen-lockfile
 pnpm build:static
-pnpm exec ipfs-car pack dist/client --output site.car
-pnpm exec ipfs-car roots site.car                      # compare with x-ipfs-roots
+pnpm exec ipfs-car pack dist/client --output ../site.car
+pnpm exec ipfs-car roots ../site.car                   # compare with x-ipfs-roots
 ```
 
 Build from a fresh clone with no `.env` or `.env.local`, in a shell that
