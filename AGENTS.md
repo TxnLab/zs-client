@@ -35,7 +35,7 @@ loads when you work there: `src/connect/`, `src/connectors/`, `src/funding/`,
   client-local workaround forks the browser from the proxy, and the next SDK
   release silently fights it. `@txnlab/zerosignal` and `@txnlab/zs-proto` move
   together: bump both pins to the same release. `pnpm-workspace.yaml` holds
-  other dependencies a day after release but exempts those two (and
+  other dependencies two days after release but exempts those two (and
   `@txnlab/nfd-sdk`), so a fresh SDK can be pinned the day it ships. The typed escrow client comes from
   `@txnlab/zerosignal/escrow-client`; a contract change arrives with an SDK
   release, never a local regeneration.

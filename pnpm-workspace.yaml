@@ -1,4 +1,8 @@
-minimumReleaseAge: 1440
+# Supply-chain guard: don't resolve a version until it has been published for
+# 48 hours (in minutes), so a hijacked release is likely caught and pulled
+# first. renovate.json waits the same two days, so it never proposes a
+# version this refuses; our own packages are exempt in both.
+minimumReleaseAge: 2880
 minimumReleaseAgeExclude:
   - '@txnlab/nfd-sdk'
   - '@txnlab/zs-proto'
