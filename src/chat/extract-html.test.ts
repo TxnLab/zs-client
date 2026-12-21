@@ -66,7 +66,9 @@ describe('HTML to text: page and worker agree', () => {
   })
 
   // The worker walk alone: jsdom's own DOM overflows its stack at this depth.
-  it('walks a deeply nested document without overflowing', async () => {
+  // Parsing 20,000 levels takes about 3s on a CI runner, so the 5s default
+  // timeout failed it on a slow run.
+  it('walks a deeply nested document without overflowing', { timeout: 20_000 }, async () => {
     const html = `${'<div>'.repeat(20_000)}deep${'</div>'.repeat(20_000)}`
     expect((await htmlToText(html)).text).toBe('deep')
   })
