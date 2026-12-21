@@ -39,6 +39,10 @@ jobs:
       # flag-gated: neither may reach a build that didn't ask for it.
       - run: pnpm verify:dce
       - run: pnpm verify:connectors-dce
+      # The build the IPFS publish ships. Run here so a break shows on the pull
+      # request, not after the merge. Last, because the verify scripts above
+      # read whichever build output they find first.
+      - run: pnpm build:static
 
   publish-ipfs:
     name: Publish static IPFS build

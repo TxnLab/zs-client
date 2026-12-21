@@ -195,7 +195,7 @@ pnpm exec ipfs-car roots site.car                      # compare with x-ipfs-roo
 
 Build from a fresh clone with no `.env` or `.env.local`, in a shell that
 exports no `VITE_` variable and no `NODE_ENV`: those are compiled into the
-bundle and change the CID. `pnpm build:static` (`scripts/build-static.mjs`)
+bundle and change the CID. `pnpm build:static` (`scripts/build-static.ts`)
 needs no settings; it pins the one time the build would otherwise write into
 the page shell to the commit's. CI logs the same CID in its "Publish static
 IPFS build" job (`.github/workflows/ipfs.yml`).

@@ -88,7 +88,7 @@ jobs:
       - name: Build static bundle
         # Builds dist/client with the shell's prerender time pinned and
         # index.html in place, so the CID below is the one a rebuild of this
-        # commit produces. See scripts/build-static.mjs.
+        # commit produces. See scripts/build-static.ts.
         env:
           # Read config from EITHER namespace: GitHub keeps Variables and
           # Secrets separate, and `vars.X` cannot see a value stored as a
