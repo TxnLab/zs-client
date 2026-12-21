@@ -13,5 +13,6 @@
 - [ ] Money: funding, payments, Connect, the spend estimates
 - [ ] Privacy: the relay hop, what leaves the browser
 - [ ] Trust: the TEE gates, routing to a node
-- [ ] Keys: passkeys, the session worker, what it signs
+- [ ] Signing: passkeys, the session worker, what it signs
+- [ ] SDK drift: payer-turn behavior changed here instead of in `TxnLab/zerosignal`
 - [ ] None of these
