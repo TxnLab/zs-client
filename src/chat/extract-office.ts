@@ -22,7 +22,9 @@ interface Mammoth {
 // An image's place in mammoth's output, by its index in the alt texts the
 // conversion collected. mammoth's default inlines every image as a base64
 // data URI: 98.7% of the text of a sample of real DOCX files was images.
-const IMAGE_SRC = 'zs-docx-image:'
+// Letters, digits and a colon only: mammoth 1.13 escapes the src as well, so
+// a `-` here came out as `\-` and the placeholder stopped matching.
+const IMAGE_SRC = 'zsdocximage:'
 
 // One pass over the Markdown: an image placeholder, or one of the characters
 // mammoth's Markdown writer backslash-escapes in text (its `escapeMarkdown`:
@@ -31,7 +33,7 @@ const IMAGE_SRC = 'zs-docx-image:'
 // `sk\-…`) and the folder connector's redaction patterns can match it. Text
 // can't forge a placeholder: mammoth escapes a typed `![` as `\!\[`, and the
 // escape branch matches there first.
-const DOCX_TOKEN = /!\[\]\(zs-docx-image:(\d+)\)|\\([\\`*_{}[\]()#+\-.!])/g
+const DOCX_TOKEN = /!\[\]\(zsdocximage:(\d+)\)|\\([\\`*_{}[\]()#+\-.!<>&])/g
 
 /** mammoth's Markdown with its text escapes undone and images as `[image: alt]`. */
 export function plainDocxMarkdown(markdown: string, alts: readonly string[]): string {

@@ -39,11 +39,11 @@ describe('extractDocxBuffer', () => {
     expect(out).toBe('Before\n\n[image: a revenue chart]\n\n[image]\n\nAfter')
     expect(out).not.toContain('data:')
     expect(out).not.toContain('base64')
-    expect(out).not.toContain('zs-docx-image')
+    expect(out).not.toContain('zsdocximage')
   })
 
   it("undoes the Markdown writer's escapes, so text reads as written", async () => {
-    const text = 'a\\b `c` *d* _e_ {f} [g] (h) #i +j -k .l !m'
+    const text = 'a\\b `c` *d* _e_ {f} [g] (h) #i +j -k .l !m <n> &o'
     const out = await extractDocxBuffer(await syntheticDocx([{ text }]))
     expect(out).toBe(text)
   })
@@ -63,7 +63,7 @@ describe('extractDocxBuffer', () => {
   })
 
   it('does not treat typed image syntax as an image', async () => {
-    const text = '![](zs-docx-image:0)'
+    const text = '![](zsdocximage:0)'
     const out = await extractDocxBuffer(await syntheticDocx([{ image: { alt: 'real' } }, { text }]))
     expect(out).toBe(`[image: real]\n\n${text}`)
   })
@@ -75,22 +75,26 @@ describe('plainDocxMarkdown', () => {
     expect(plainDocxMarkdown('a\\\\\\-b \\\\\\\\ c', [])).toBe('a\\-b \\\\ c')
   })
 
+  it('undoes the escapes mammoth 1.13 added for <, > and &', () => {
+    expect(plainDocxMarkdown('\\<a\\> \\& b', [])).toBe('<a> & b')
+  })
+
   it('leaves a backslash before any other character alone', () => {
     expect(plainDocxMarkdown('C:\\temp \\n', [])).toBe('C:\\temp \\n')
   })
 
   it('keeps an alt text to one line, with no brackets that could end the placeholder early', () => {
-    expect(plainDocxMarkdown('![](zs-docx-image:0)', ['line one\nline two'])).toBe(
+    expect(plainDocxMarkdown('![](zsdocximage:0)', ['line one\nline two'])).toBe(
       '[image: line one line two]',
     )
-    expect(plainDocxMarkdown('![](zs-docx-image:0)', ['a]b [c]'])).toBe('[image: ab c]')
-    expect(plainDocxMarkdown('![](zs-docx-image:0)', ['[]'])).toBe('[image]')
+    expect(plainDocxMarkdown('![](zsdocximage:0)', ['a]b [c]'])).toBe('[image: ab c]')
+    expect(plainDocxMarkdown('![](zsdocximage:0)', ['[]'])).toBe('[image]')
     // Brackets go first, so what they leave is trimmed too.
-    expect(plainDocxMarkdown('![](zs-docx-image:0)', ['[ ]'])).toBe('[image]')
-    expect(plainDocxMarkdown('![](zs-docx-image:0)', [' Chart '])).toBe('[image: Chart]')
+    expect(plainDocxMarkdown('![](zsdocximage:0)', ['[ ]'])).toBe('[image]')
+    expect(plainDocxMarkdown('![](zsdocximage:0)', [' Chart '])).toBe('[image: Chart]')
   })
 
   it('renders an image whose index has no alt text as [image]', () => {
-    expect(plainDocxMarkdown('![](zs-docx-image:3)', ['x'])).toBe('[image]')
+    expect(plainDocxMarkdown('![](zsdocximage:3)', ['x'])).toBe('[image]')
   })
 })
