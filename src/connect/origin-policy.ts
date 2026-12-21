@@ -9,9 +9,7 @@ import type { Network } from '../algorand/algod'
 import { canonicalConnectOrigin, isLocalConnectOrigin } from './origin'
 
 export type ConnectOriginPolicy =
-  | { kind: 'none' }
-  | { kind: 'any' }
-  | { kind: 'list'; origins: ReadonlySet<string> }
+  { kind: 'none' } | { kind: 'any' } | { kind: 'list'; origins: ReadonlySet<string> }
 
 /**
  * An entry that is not a canonical origin is dropped, never fixed up: the

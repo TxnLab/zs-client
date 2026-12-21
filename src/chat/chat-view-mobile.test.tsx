@@ -85,9 +85,7 @@ vi.mock('../auth/use-logout', () => ({
 vi.mock('../stream/operator-details', () => ({
   modelInfoOffersImageTools: (
     info:
-      | { imageToolRateMicroUsdc?: number; imageEditToolRateMicroUsdc?: number }
-      | null
-      | undefined,
+      { imageToolRateMicroUsdc?: number; imageEditToolRateMicroUsdc?: number } | null | undefined,
   ) =>
     !!info &&
     ((info.imageToolRateMicroUsdc ?? 0) > 0 || (info.imageEditToolRateMicroUsdc ?? 0) > 0),

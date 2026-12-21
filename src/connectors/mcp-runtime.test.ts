@@ -112,14 +112,12 @@ function runtime(server: ReturnType<typeof scriptedServer>, stored: ConnectorCon
   const drop = () => {
     record = null
   }
-  const refresh = vi.fn(
-    async (): Promise<StoredOAuthTokens> => ({
-      access_token: 'AT-1',
-      token_type: 'bearer',
-      expires_in: 3600,
-      refresh_token: 'RT-1',
-    }),
-  )
+  const refresh = vi.fn(async (): Promise<StoredOAuthTokens> => ({
+    access_token: 'AT-1',
+    token_type: 'bearer',
+    expires_in: 3600,
+    refresh_token: 'RT-1',
+  }))
   const save = vi.fn(async (_k: ConnectorsKey, c: ConnectorConnection) => {
     record = c
   })

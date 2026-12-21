@@ -20,22 +20,20 @@ export function resetRelayPool(): void {
 export function seatRelayPool(ops: SelectionOperator[]): void {
   setRelayOperators(ops)
   setCatalogSnapshot(
-    ops.map(
-      (o): CatalogRow => ({
-        operator: {
-          id: BigInt(o.id),
-          nodeId: BigInt(o.node_id),
-          ownerAddr: o.owner_addr,
-          signingAddr: '',
-          signingPubKey: new Uint8Array(32),
-          nfdAppId: 0n,
-          baseUrl: o.base_url,
-        },
-        models: o.models,
-        modelInfos: new Map(),
-        builtinTools: [],
-        reachability: o.reachable ? 'ok' : 'failing',
-      }),
-    ),
+    ops.map((o): CatalogRow => ({
+      operator: {
+        id: BigInt(o.id),
+        nodeId: BigInt(o.node_id),
+        ownerAddr: o.owner_addr,
+        signingAddr: '',
+        signingPubKey: new Uint8Array(32),
+        nfdAppId: 0n,
+        baseUrl: o.base_url,
+      },
+      models: o.models,
+      modelInfos: new Map(),
+      builtinTools: [],
+      reachability: o.reachable ? 'ok' : 'failing',
+    })),
   )
 }

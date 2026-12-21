@@ -355,11 +355,7 @@ export interface SelectedModelView {
    *  a spurious auto-open report is un-diagnosable without knowing which arm
    *  fired. */
   staleReason?:
-    | 'favorites'
-    | 'operator-missing'
-    | 'model-missing'
-    | 'require-tee'
-    | 'signer-underfunded'
+    'favorites' | 'operator-missing' | 'model-missing' | 'require-tee' | 'signer-underfunded'
   /** `useOperatorCatalog().hasResolvedOnce`, so consumers can hold bootstrap UI
    *  until the catalog has had a chance to verify the selection is real. */
   hasResolvedOnce: boolean

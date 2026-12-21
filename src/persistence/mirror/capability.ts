@@ -28,8 +28,7 @@ export type MirrorUnsupportedReason =
   | 'no-fetch'
 
 export type MirrorCapability =
-  | { supported: true }
-  | { supported: false; reason: MirrorUnsupportedReason }
+  { supported: true } | { supported: false; reason: MirrorUnsupportedReason }
 
 type PickerWindow = Window & {
   showDirectoryPicker?: (options?: {
@@ -78,8 +77,7 @@ export type ReadFolderUnsupportedReason =
   | 'handheld'
 
 export type ReadFolderCapability =
-  | { supported: true }
-  | { supported: false; reason: ReadFolderUnsupportedReason }
+  { supported: true } | { supported: false; reason: ReadFolderUnsupportedReason }
 
 /**
  * Can this browser hand us a folder to READ (the local-notes connector)?

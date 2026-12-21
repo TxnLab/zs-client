@@ -85,13 +85,7 @@ const OUTPUT_ITEM_OVERHEAD_BYTES = 96
 
 /** Why a call was not run. `reading` and `spend` are the reading budget. */
 export type RefusalReason =
-  | 'calls'
-  | 'vendor-calls'
-  | 'time'
-  | 'rate-limited'
-  | 'balance'
-  | 'reading'
-  | 'spend'
+  'calls' | 'vendor-calls' | 'time' | 'rate-limited' | 'balance' | 'reading' | 'spend'
 
 /** The word the thread keeps for a refused call. */
 export function decisionFor(reason: RefusalReason): 'limit' | 'budget' {

@@ -244,9 +244,7 @@ vi.mock('../stream/operator-details', async (importOriginal) => ({
   // composer's settings-popover gating resolves the same way it does live.
   modelInfoOffersImageTools: (
     info:
-      | { imageToolRateMicroUsdc?: number; imageEditToolRateMicroUsdc?: number }
-      | null
-      | undefined,
+      { imageToolRateMicroUsdc?: number; imageEditToolRateMicroUsdc?: number } | null | undefined,
   ) =>
     !!info &&
     ((info.imageToolRateMicroUsdc ?? 0) > 0 || (info.imageEditToolRateMicroUsdc ?? 0) > 0),

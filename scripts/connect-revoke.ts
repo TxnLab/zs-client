@@ -296,9 +296,7 @@ export function actionable(
 }
 
 export type Selection =
-  | { kind: 'one'; row: GenerationRow }
-  | { kind: 'none' }
-  | { kind: 'many'; rows: GenerationRow[] }
+  { kind: 'one'; row: GenerationRow } | { kind: 'none' } | { kind: 'many'; rows: GenerationRow[] }
 
 export function selectGeneration(rows: readonly GenerationRow[]): Selection {
   const todo = rows.filter((r) => r.actionable)

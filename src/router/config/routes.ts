@@ -21,11 +21,7 @@
 // id that the catalog can't actually serve.
 
 export type Route =
-  | 'text-general'
-  | 'text-code'
-  | 'text-reasoning'
-  | 'image-generation-new'
-  | 'image-generation-edit'
+  'text-general' | 'text-code' | 'text-reasoning' | 'image-generation-new' | 'image-generation-edit'
 
 export const ROUTES: readonly Route[] = [
   'text-general',

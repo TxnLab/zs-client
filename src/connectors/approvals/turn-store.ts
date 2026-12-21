@@ -64,8 +64,7 @@ export interface RequestPrompt extends PromptBase {
  * Either way the operator can't read it. Null on any other node.
  */
 export type AttestedDestination =
-  | { kind: 'sealed-local' }
-  | { kind: 'passthrough'; upstreamHost: string }
+  { kind: 'sealed-local' } | { kind: 'passthrough'; upstreamHost: string }
 
 export interface ReviewPrompt extends PromptBase {
   stage: 'review'

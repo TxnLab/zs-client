@@ -105,9 +105,7 @@ vi.mock('../auth/use-logout', () => ({
 vi.mock('../stream/operator-details', () => ({
   modelInfoOffersImageTools: (
     info:
-      | { imageToolRateMicroUsdc?: number; imageEditToolRateMicroUsdc?: number }
-      | null
-      | undefined,
+      { imageToolRateMicroUsdc?: number; imageEditToolRateMicroUsdc?: number } | null | undefined,
   ) =>
     !!info &&
     ((info.imageToolRateMicroUsdc ?? 0) > 0 || (info.imageEditToolRateMicroUsdc ?? 0) > 0),
@@ -223,27 +221,25 @@ function state(
     }),
     messages: messagesAdapter.upsertMany(
       messagesAdapter.getInitialState(),
-      messages.map(
-        (m, i): ChatMessage => ({
-          id: m.id,
-          conversationId,
-          role: m.role,
-          items: m.items,
-          createdAt: `2026-09-26T00:00:${String(i + 1).padStart(2, '0')}.000Z`,
-          terminalReason: m.terminalReason ?? (m.role === 'assistant' ? 'completed-clean' : null),
-          dirty: false,
-          microUsdcCharged: null,
-          cachedInputCount: null,
-          proxyCost: null,
-          model: null,
-          usageTokens: null,
-          contextTokens: null,
-          contextWindow: null,
-          incompleteReason: null,
-          compactedOut: m.compactedOut ?? false,
-          compactionAnchor: m.compactionAnchor ?? false,
-        }),
-      ),
+      messages.map((m, i): ChatMessage => ({
+        id: m.id,
+        conversationId,
+        role: m.role,
+        items: m.items,
+        createdAt: `2026-09-26T00:00:${String(i + 1).padStart(2, '0')}.000Z`,
+        terminalReason: m.terminalReason ?? (m.role === 'assistant' ? 'completed-clean' : null),
+        dirty: false,
+        microUsdcCharged: null,
+        cachedInputCount: null,
+        proxyCost: null,
+        model: null,
+        usageTokens: null,
+        contextTokens: null,
+        contextWindow: null,
+        incompleteReason: null,
+        compactedOut: m.compactedOut ?? false,
+        compactionAnchor: m.compactionAnchor ?? false,
+      })),
     ),
     currentConversationId: conversationId,
     hydrationStatus: 'ready',

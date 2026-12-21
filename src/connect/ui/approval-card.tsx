@@ -49,9 +49,7 @@ const DEFAULT_TARGET_USDC = 1_000_000n
 const FAILED_REREAD_MS = 30_000
 
 type OfferState =
-  | { kind: 'loading' }
-  | { kind: 'ready'; offer: FundOffer }
-  | { kind: 'failed'; message: string }
+  { kind: 'loading' } | { kind: 'ready'; offer: FundOffer } | { kind: 'failed'; message: string }
 
 // Why Approve is off, from the read alone. approve() has its own wording for
 // the same refusals when they turn up at the second read.

@@ -85,14 +85,12 @@ function setup(
       return OAUTH2
     }),
     loadPicker: vi.fn(async () => {}),
-    pick: vi.fn(
-      async (): Promise<PickerOutcome> => ({
-        kind: 'picked',
-        docs: [
-          { id: 'f2', name: 'Hiring plan', mimeType: 'text/plain', modifiedTime: null, size: null },
-        ],
-      }),
-    ),
+    pick: vi.fn(async (): Promise<PickerOutcome> => ({
+      kind: 'picked',
+      docs: [
+        { id: 'f2', name: 'Hiring plan', mimeType: 'text/plain', modifiedTime: null, size: null },
+      ],
+    })),
     beforePicker: vi.fn(),
     afterPicker: vi.fn(),
     requestToken,

@@ -443,13 +443,11 @@ export function registerPersistenceListeners<
     collectOps: ({ priorState, payload }) => {
       const target = priorState.messages.entities[payload.messageId]
       if (!target) return null
-      return collectFromHereOnward(priorState, target).map(
-        (id): PersistOp => ({
-          kind: 'deleteMessage',
-          id,
-          conversationId: target.conversationId,
-        }),
-      )
+      return collectFromHereOnward(priorState, target).map((id): PersistOp => ({
+        kind: 'deleteMessage',
+        id,
+        conversationId: target.conversationId,
+      }))
     },
   })
 

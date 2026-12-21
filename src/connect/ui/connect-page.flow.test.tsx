@@ -50,12 +50,10 @@ let rail: 'algorand' | 'solana' = 'algorand'
 let mainAccount: Omit<AccountSnapshot, 'address'>
 let cardAccount: Omit<AccountSnapshot, 'address'>
 let pool = { algoBalance: 0n, openTickets: 0n }
-const readAccount = vi.fn(
-  async (address: string): Promise<AccountSnapshot> => ({
-    address,
-    ...(address === ACCOUNT ? mainAccount : cardAccount),
-  }),
-)
+const readAccount = vi.fn(async (address: string): Promise<AccountSnapshot> => ({
+  address,
+  ...(address === ACCOUNT ? mainAccount : cardAccount),
+}))
 // $0.20 an ALGO, scaled to the amount asked about as the router's quote is.
 const quoteUsdcForAlgoTarget = vi.fn(
   async (algo: bigint) => (algo * 200_000n + 999_999n) / 1_000_000n,

@@ -40,9 +40,7 @@ export type BoxMapName = 'tickets' | 'operators' | 'nodes'
 
 /** Union of the per-map `Map` shapes — the implementation-signature return. */
 type BoxMapResult =
-  | Map<bigint, OperatorRecord>
-  | Map<NodeKey, NodeRecord>
-  | Map<Uint8Array, TicketRecord>
+  Map<bigint, OperatorRecord> | Map<NodeKey, NodeRecord> | Map<Uint8Array, TicketRecord>
 
 /**
  * Enumerate every box in `mapName` in a single paginated bulk read, returning a

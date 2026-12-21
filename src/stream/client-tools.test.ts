@@ -806,15 +806,13 @@ describe('approval checkpoints', () => {
   it('every prompt unanswered: the turn ends there, with no further round', async () => {
     const decided: string[] = []
     const a = gatedTool('a', 4, { request: () => Promise.resolve('expired') })
-    const runRound = vi.fn(
-      async (): Promise<ClientRoundResult> => ({
-        clientCalls: [
-          { name: 'a', callId: 'c1', arguments: '', itemId: 'i1' },
-          { name: 'a', callId: 'c2', arguments: '', itemId: 'i2' },
-        ],
-        answered: false,
-      }),
-    )
+    const runRound = vi.fn(async (): Promise<ClientRoundResult> => ({
+      clientCalls: [
+        { name: 'a', callId: 'c1', arguments: '', itemId: 'i1' },
+        { name: 'a', callId: 'c2', arguments: '', itemId: 'i2' },
+      ],
+      answered: false,
+    }))
     const result = await runClientToolLoop({
       firstBody: FIRST,
       operatorTools: [],
@@ -941,12 +939,10 @@ describe('approval checkpoints', () => {
 
   it('a refused resume ends the turn with nothing more sent', async () => {
     const a = gatedTool('a', 1, { request: () => Promise.resolve('allow') })
-    const runRound = vi.fn(
-      async (): Promise<ClientRoundResult> => ({
-        clientCalls: [{ name: 'a', callId: 'c1', arguments: '', itemId: 'i1' }],
-        answered: false,
-      }),
-    )
+    const runRound = vi.fn(async (): Promise<ClientRoundResult> => ({
+      clientCalls: [{ name: 'a', callId: 'c1', arguments: '', itemId: 'i1' }],
+      answered: false,
+    }))
     const result = await runClientToolLoop({
       firstBody: FIRST,
       operatorTools: [],
@@ -965,12 +961,10 @@ describe('approval checkpoints', () => {
     const a = gatedTool('a', 1, {
       request: () => Promise.reject(new DOMException('stopped', 'AbortError')),
     })
-    const runRound = vi.fn(
-      async (): Promise<ClientRoundResult> => ({
-        clientCalls: [{ name: 'a', callId: 'c1', arguments: '', itemId: 'i1' }],
-        answered: false,
-      }),
-    )
+    const runRound = vi.fn(async (): Promise<ClientRoundResult> => ({
+      clientCalls: [{ name: 'a', callId: 'c1', arguments: '', itemId: 'i1' }],
+      answered: false,
+    }))
     await expect(
       runClientToolLoop({
         firstBody: FIRST,
@@ -1037,15 +1031,13 @@ describe('approval checkpoints', () => {
           ? Promise.resolve('allow')
           : Promise.reject(new DOMException('stopped', 'AbortError')),
     })
-    const runRound = vi.fn(
-      async (): Promise<ClientRoundResult> => ({
-        clientCalls: [
-          { name: 'a', callId: 'c1', arguments: '', itemId: 'i1' },
-          { name: 'a', callId: 'c2', arguments: '', itemId: 'i2' },
-        ],
-        answered: false,
-      }),
-    )
+    const runRound = vi.fn(async (): Promise<ClientRoundResult> => ({
+      clientCalls: [
+        { name: 'a', callId: 'c1', arguments: '', itemId: 'i1' },
+        { name: 'a', callId: 'c2', arguments: '', itemId: 'i2' },
+      ],
+      answered: false,
+    }))
     await expect(
       runClientToolLoop({
         firstBody: FIRST,
@@ -1067,12 +1059,10 @@ describe('approval checkpoints', () => {
     const a = gatedTool('a', 1, {
       review: () => Promise.reject(new DOMException('stopped', 'AbortError')),
     })
-    const runRound = vi.fn(
-      async (): Promise<ClientRoundResult> => ({
-        clientCalls: [{ name: 'a', callId: 'c1', arguments: '', itemId: 'i1' }],
-        answered: false,
-      }),
-    )
+    const runRound = vi.fn(async (): Promise<ClientRoundResult> => ({
+      clientCalls: [{ name: 'a', callId: 'c1', arguments: '', itemId: 'i1' }],
+      answered: false,
+    }))
     await expect(
       runClientToolLoop({
         firstBody: FIRST,
@@ -1096,16 +1086,14 @@ describe('approval checkpoints', () => {
       request: () => (n++ === 0 ? null : Promise.resolve('expired')),
     })
     const plain = fakeTool('p', 1)
-    const runRound = vi.fn(
-      async (): Promise<ClientRoundResult> => ({
-        clientCalls: [
-          { name: 'a', callId: 'c1', arguments: '', itemId: 'i1' },
-          { name: 'a', callId: 'c2', arguments: '', itemId: 'i2' },
-          { name: 'p', callId: 'c3', arguments: '', itemId: 'i3' },
-        ],
-        answered: false,
-      }),
-    )
+    const runRound = vi.fn(async (): Promise<ClientRoundResult> => ({
+      clientCalls: [
+        { name: 'a', callId: 'c1', arguments: '', itemId: 'i1' },
+        { name: 'a', callId: 'c2', arguments: '', itemId: 'i2' },
+        { name: 'p', callId: 'c3', arguments: '', itemId: 'i3' },
+      ],
+      answered: false,
+    }))
     const result = await runClientToolLoop({
       firstBody: FIRST,
       operatorTools: [],

@@ -3,8 +3,7 @@ import type { ConvertStage } from './convert'
 export type AutoswapDirection = 'algo-to-usdc' | 'usdc-to-algo'
 
 export type AutoswapState =
-  | { kind: 'idle' }
-  | { kind: 'swapping'; direction: AutoswapDirection; stage: ConvertStage }
+  { kind: 'idle' } | { kind: 'swapping'; direction: AutoswapDirection; stage: ConvertStage }
 
 let current: AutoswapState = { kind: 'idle' }
 const listeners = new Set<(s: AutoswapState) => void>()

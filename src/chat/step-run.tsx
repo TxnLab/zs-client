@@ -37,8 +37,7 @@ export interface RunStepView {
  * rows the connectors chunk builds from its live state.
  */
 export type RunSegment =
-  | { type: 'steps'; steps: RunStepView[] }
-  | { type: 'connector'; items: ToolCallItem[] }
+  { type: 'steps'; steps: RunStepView[] } | { type: 'connector'; items: ToolCallItem[] }
 
 export interface LiveStep {
   /** Which step the line is on: a new one restarts the counter. */
