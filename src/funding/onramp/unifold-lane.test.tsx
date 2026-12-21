@@ -97,8 +97,8 @@ describe('UnifoldLane deposit config', () => {
       destinationTokenSymbol: 'USDC',
       recipientAddress: ADDRESS,
     })
-    // Unifold renders in-page, so unlike the Coinbase method there is no tab hop
-    // and nothing to redirect back to.
+    // Unifold renders in-page, so there is no tab hop and nothing to redirect
+    // back to.
     expect(mockBeginDeposit.mock.calls[0][0]).not.toHaveProperty('redirectUrl')
   })
 

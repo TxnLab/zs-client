@@ -109,8 +109,8 @@ function serverNodeBuiltinFor(source: string): string | null {
 // inject). On the server that is both wrong and dangerous: the buffer shim's
 // default isn't the `Buffer` class (so `Buffer.byteLength` is undefined and the
 // prerender crashes), and — critically — replacing `process` with the shim
-// makes `process.env` empty, so the server fns can't read HAY_ROUTER_API_KEY /
-// COINBASE_CDP_* secrets. Redirect each injected shim to a virtual module whose
+// makes `process.env` empty, so the server fns can't read secrets such as
+// HAY_ROUTER_API_KEY. Redirect each injected shim to a virtual module whose
 // *default* export is the real Node value. Keyed by the shim specifier suffix.
 const SERVER_SHIM_GLOBALS: Record<string, { virtualId: string; code: string }> = {
   '/shims/buffer': {
