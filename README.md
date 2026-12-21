@@ -35,10 +35,11 @@ Nothing needs setting to run against mainnet: the network defaults to mainnet
 and the escrow app id to the SDK's preset for it. `.env.example` lists what
 you can set, such as `VITE_ALGOD_NETWORK=testnet`; copy the lines you want
 into `.env.local`, and restart `pnpm dev` after changing or removing one.
-A passkey belongs to the origin it was made on, so an
-account made on localhost lives there. An account's recovery phrase moves it
-to a new passkey on any origin, funds and chat history included, and closes
-the old one.
+
+A passkey belongs to the origin it was made on, so an account made on
+localhost lives there. An account's recovery phrase moves its funds to a new
+passkey on any origin and closes the old account. Chats are stored per
+origin: bring them along with an exported backup file or sync.
 
 `pnpm dev` always uses port 3000; for another, run `pnpm exec vite dev --port <n>`.
 `scripts/check.sh` runs format, lint, typecheck and tests, and
@@ -181,7 +182,8 @@ same IPFS CID. To check it:
 
 ```bash
 curl -s https://ipfs.zerosignal.ai/version.json        # its commitSha
-curl -sI https://ipfs.zerosignal.ai | grep -i ^x-ipfs-roots   # its CID
+# Its CID. A GET, because a HEAD (curl -I) can return the last deploy's.
+curl -s -o /dev/null -D - https://ipfs.zerosignal.ai | grep -i ^x-ipfs-roots
 
 git clone https://github.com/TxnLab/zs-client && cd zs-client
 git checkout <commitSha>
