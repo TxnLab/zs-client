@@ -53,8 +53,7 @@ afterEach(() => {
 // is the node).
 function scrolledMessageId(): string | undefined {
   const el = scrollIntoView.mock.instances[scrollIntoView.mock.instances.length - 1] as
-    | HTMLElement
-    | undefined
+    HTMLElement | undefined
   return el?.getAttribute('data-message-id') ?? undefined
 }
 

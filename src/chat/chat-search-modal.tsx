@@ -83,9 +83,7 @@ interface DisplayHit {
 // New chat row is always present; its position depends on state (top when
 // browsing, bottom escape-hatch when searching).
 type InteractiveRow =
-  | { kind: 'new' }
-  | { kind: 'conv'; conv: Conversation }
-  | { kind: 'hit'; hit: DisplayHit }
+  { kind: 'new' } | { kind: 'conv'; conv: Conversation } | { kind: 'hit'; hit: DisplayHit }
 
 // Highlight the matched query terms within a title (accent-soft, semibold).
 function TitleText({ title, query }: { title: string; query: string }) {

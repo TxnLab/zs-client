@@ -109,9 +109,7 @@ export async function blobToPngBlob(src: Blob): Promise<Blob> {
           height: bitmap.height,
         })
   const ctx = canvas.getContext('2d') as
-    | OffscreenCanvasRenderingContext2D
-    | CanvasRenderingContext2D
-    | null
+    OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null
   if (!ctx) throw new Error('canvas 2d context unavailable')
   ctx.drawImage(bitmap, 0, 0)
   bitmap.close?.()

@@ -50,10 +50,7 @@ const QUESTION_SHAPE =
  *  deferred domain-term-tiering decision needs to know *why* a prompt triggered).
  *  `domain-question` is the broadest, most false-positive-prone path. */
 export type PlatformQuestionRule =
-  | 'product-name'
-  | 'app-deixis'
-  | 'first-person'
-  | 'domain-question'
+  'product-name' | 'app-deixis' | 'first-person' | 'domain-question'
 
 /**
  * Classify whether a prompt reads as a question about ZeroSignal itself

@@ -117,10 +117,7 @@ export interface HeadEnvelope {
 }
 
 export type MirrorEnvelope =
-  | ConversationEnvelope
-  | MessageEnvelope
-  | TombstoneEnvelope
-  | HeadEnvelope
+  ConversationEnvelope | MessageEnvelope | TombstoneEnvelope | HeadEnvelope
 
 /** Malformed, mis-filed, or structurally invalid — never retried until the file changes. */
 export class MirrorEnvelopeError extends Error {

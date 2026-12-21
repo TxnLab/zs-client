@@ -192,8 +192,7 @@ function chainOf(
 ): {
   deployment: ReturnType<typeof resolveNetwork>
   chain:
-    | { algod: ReturnType<typeof retryingAlgod>; escrowAppId: bigint }
-    | { chain: SolanaChainReader }
+    { algod: ReturnType<typeof retryingAlgod>; escrowAppId: bigint } | { chain: SolanaChainReader }
 } {
   if (i.solana !== undefined) {
     // Its own client, not solanaReader's: this one logs to the registry's logger.

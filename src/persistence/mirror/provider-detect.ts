@@ -21,13 +21,7 @@
 import { listEntryNames, type MirrorDirectoryHandle } from './backends/fs-access.ts'
 
 export type SyncProvider =
-  | 'dropbox'
-  | 'google-drive'
-  | 'onedrive'
-  | 'icloud'
-  | 'syncthing'
-  | 'nextcloud'
-  | 'unknown'
+  'dropbox' | 'google-drive' | 'onedrive' | 'icloud' | 'syncthing' | 'nextcloud' | 'unknown'
 
 export interface ProviderDetection {
   provider: SyncProvider

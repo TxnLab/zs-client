@@ -3,12 +3,7 @@
 // the SDK seam.
 
 export type ResponseItem =
-  | TextItem
-  | ReasoningItem
-  | ToolCallItem
-  | ZsToolCallItem
-  | ImageItem
-  | DocumentItem
+  TextItem | ReasoningItem | ToolCallItem | ZsToolCallItem | ImageItem | DocumentItem
 
 // Indices are into the owning TextItem's `text`. `sourceTool` is unread today,
 // kept for grouping citations by tool.
@@ -683,21 +678,17 @@ function assistantReplay(items: ResponseItem[], usedCallIds: Set<string>): WireI
   const saved = items.filter(isSavedToolCall)
   const callIds = saved.map((it) => uniqueCallId(it.callId, usedCallIds))
   const out: WireInputItem[] = [
-    ...saved.map(
-      (it, i): WireFunctionCallItem => ({
-        type: 'function_call',
-        call_id: callIds[i],
-        name: it.name,
-        arguments: it.arguments,
-      }),
-    ),
-    ...saved.map(
-      (it, i): WireFunctionCallOutputItem => ({
-        type: 'function_call_output',
-        call_id: callIds[i],
-        output: it.output,
-      }),
-    ),
+    ...saved.map((it, i): WireFunctionCallItem => ({
+      type: 'function_call',
+      call_id: callIds[i],
+      name: it.name,
+      arguments: it.arguments,
+    })),
+    ...saved.map((it, i): WireFunctionCallOutputItem => ({
+      type: 'function_call_output',
+      call_id: callIds[i],
+      output: it.output,
+    })),
   ]
   let content = replayedAnswerParts(items)
   if (content.length === 0) {

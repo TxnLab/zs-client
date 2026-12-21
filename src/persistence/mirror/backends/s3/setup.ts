@@ -58,12 +58,7 @@ export function applyProvider(values: S3FormValues, providerId: S3ProviderId): S
 }
 
 export type S3Field =
-  | 'endpoint'
-  | 'region'
-  | 'bucket'
-  | 'prefix'
-  | 'accessKeyId'
-  | 'secretAccessKey'
+  'endpoint' | 'region' | 'bucket' | 'prefix' | 'accessKeyId' | 'secretAccessKey'
 
 /**
  * S3's own bucket naming rule, as the DNS-safe subset every implementation

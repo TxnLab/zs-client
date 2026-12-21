@@ -52,8 +52,7 @@ function useCopied(): [boolean, () => void] {
 // `text` when the fence carries no language.
 function codeLanguage(children: ReactNode): string {
   const child = Children.toArray(children).find(isValidElement) as
-    | ReactElement<{ className?: string }>
-    | undefined
+    ReactElement<{ className?: string }> | undefined
   return child?.props.className?.match(/language-(\S+)/)?.[1]?.toLowerCase() ?? 'text'
 }
 

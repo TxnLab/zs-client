@@ -518,8 +518,7 @@ describe('Edit composer dispatch', () => {
     }
     expect(payload.seed.dataUrl).toBe('data:image/png;base64,YXR0')
     const text = payload.items.find((it) => it.type === 'text') as
-      | { type: 'text'; text: string }
-      | undefined
+      { type: 'text'; text: string } | undefined
     expect(text?.text).toBe('add a dragon')
   })
 

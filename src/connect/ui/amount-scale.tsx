@@ -41,7 +41,7 @@ export function amountScaleRange(held: bigint, max: bigint): AmountScaleRange | 
   // ticks apart. Sub-cent steps are amounts nobody means to pick.
   let step = CENT
   let lead = 1n
-  for (let decade = CENT; hi / step > BigInt(MAX_TICKS); ) {
+  for (let decade = CENT; hi / step > BigInt(MAX_TICKS);) {
     if (lead === 1n) lead = 2n
     else if (lead === 2n) lead = 5n
     else {

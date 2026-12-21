@@ -42,8 +42,7 @@ export type CreditDeclineReason =
   | 'credits_exhausted'
 
 export type DayKeyResult =
-  | { ok: true; cert: DayKeyCert }
-  | { ok: false; reason: CreditDeclineReason }
+  { ok: true; cert: DayKeyCert } | { ok: false; reason: CreditDeclineReason }
 
 export type IssueResult =
   | { ok: true; signatures: string[] }

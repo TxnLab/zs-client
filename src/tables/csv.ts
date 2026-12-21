@@ -247,7 +247,7 @@ export function parseCsv(
 function modalWidth(text: string, range: CsvRange, delim: Delimiter): number {
   const counts = new Map<number, number>()
   let i = range.start
-  for (let n = 0; i < range.end && n < SNIFF_RECORDS; ) {
+  for (let n = 0; i < range.end && n < SNIFF_RECORDS;) {
     const { fields, next } = readRecord(text, i, range.end, delim)
     i = next
     if (isBlankRecord(fields)) continue

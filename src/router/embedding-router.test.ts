@@ -34,8 +34,8 @@ class FakeWorker implements Partial<Worker> {
    *  inbound message; the implementation calls `respond` synchronously
    *  or via queueMicrotask. */
   public onInbound:
-    | ((msg: WorkerInboundMessage, respond: (out: WorkerOutboundMessage) => void) => void)
-    | null = null
+    ((msg: WorkerInboundMessage, respond: (out: WorkerOutboundMessage) => void) => void) | null =
+    null
   public terminated = false
   public received: WorkerInboundMessage[] = []
 

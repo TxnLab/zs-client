@@ -31,13 +31,7 @@ import type { FolderStats, StoredFolder } from './store.ts'
 import type { FolderDirectory } from './walk.ts'
 
 export type FolderPhase =
-  | 'unsupported'
-  | 'none'
-  | 'needs-permission'
-  | 'indexing'
-  | 'ready'
-  | 'idle'
-  | 'error'
+  'unsupported' | 'none' | 'needs-permission' | 'indexing' | 'ready' | 'idle' | 'error'
 
 export interface FolderView {
   capability: ReadFolderCapability

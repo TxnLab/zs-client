@@ -50,8 +50,7 @@ export type RuntimeFailure =
   | 'aborted'
 
 export type RuntimeResult<T> =
-  | { ok: true; value: T }
-  | { ok: false; failure: RuntimeFailure; retryAfterSec?: number }
+  { ok: true; value: T } | { ok: false; failure: RuntimeFailure; retryAfterSec?: number }
 
 export interface RuntimeDeps {
   key: () => ConnectorsKey | null
