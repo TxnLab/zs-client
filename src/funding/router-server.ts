@@ -48,7 +48,7 @@ function getServerRouterClient(): RouterClient {
  * SwapComposer.
  */
 export const fetchSwapQuote = createServerFn({ method: 'POST' })
-  .inputValidator((input: unknown): SwapQuoteInput => parseSwapQuoteInput(input))
+  .validator((input: unknown): SwapQuoteInput => parseSwapQuoteInput(input))
   .handler(async ({ data }): Promise<SerializedSwapQuote> => {
     const router = getServerRouterClient()
     const quote = await router.newQuote({
@@ -66,7 +66,7 @@ export const fetchSwapQuote = createServerFn({ method: 'POST' })
  * `new SwapComposer({ quote, swapTxns, ... })` on the client.
  */
 export const fetchSwapTxns = createServerFn({ method: 'POST' })
-  .inputValidator((input: unknown): SwapTxnsInput => parseSwapTxnsInput(input))
+  .validator((input: unknown): SwapTxnsInput => parseSwapTxnsInput(input))
   .handler(async ({ data }): Promise<{ txns: WireSwapTransaction[] }> => {
     const router = getServerRouterClient()
     const quote = deserializeSwapQuote(data.quote)

@@ -85,7 +85,7 @@ async function fundAccount(mnemonic: string, receiver: string, amount: bigint): 
 }
 
 export const sponsorNewAccount = createServerFn({ method: 'POST' })
-  .inputValidator(validateInput)
+  .validator(validateInput)
   .handler(async ({ data }): Promise<SponsorResult> => {
     const secret = process.env.TURNSTILE_SECRET
     const mnemonic = process.env.SPONSOR_FUNDER_MNEMONIC
