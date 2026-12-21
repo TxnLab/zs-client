@@ -21,7 +21,7 @@ beforeEach(() => {
 })
 
 describe('resolveAlgodConfig', () => {
-  it('defaults to testnet when no env is set', () => {
+  it('defaults to mainnet when no env is set', () => {
     // A local `.env` (loaded into import.meta.env by vite's loadEnv during the
     // test run — e.g. VITE_ALGOD_NETWORK=localnet for local image work) must
     // not change the code default this test asserts. Stub the relevant keys to
@@ -31,8 +31,8 @@ describe('resolveAlgodConfig', () => {
     vi.stubEnv('VITE_ALGOD_TOKEN', undefined)
     const cfg = resolveAlgodConfig()
     expect(cfg).toEqual({
-      network: 'testnet',
-      endpoint: 'https://testnet-api.4160.nodely.dev',
+      network: 'mainnet',
+      endpoint: 'https://mainnet-api.4160.nodely.dev',
       token: '',
     })
   })

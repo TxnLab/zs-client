@@ -84,10 +84,10 @@ for (const key of required) {
 // `VITE_ZS_DEV_TEE_UNPUBLISHED` widens the bundled TEE allowlist so a local
 // client can verify an unpublished node build. vite.config.ts refuses it for a
 // static or MainNet build — but that guard reads `VITE_ALGOD_NETWORK`, so it
-// does not fire for a plain `pnpm build` with the network unset or set to
-// testnet, which is exactly the build a developer runs and could deploy by
-// hand. Measured 2026-09-02: such a build baked a personal-registry image
-// reference into `.output/public/assets/` and threw nothing.
+// does not fire for a `pnpm build` with the network set to testnet, which a
+// developer runs and could deploy by hand. Such a build baked a
+// personal-registry image reference into `.output/public/assets/` and threw
+// nothing.
 //
 // Checking the emitted bytes is immune to which variables happened to be set,
 // to which dashboard configured them, and to any future build mode. This runs

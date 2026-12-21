@@ -246,11 +246,14 @@ user before running the `mutation-testing` skill.
 
 ## Environment variables
 
-None are needed to build, run the tests or `pnpm install`. The dev server
-starts without any, but discovery needs `VITE_ZS_ESCROW_APP_ID`, so copy
-`.env.example` to `.env.local` first. `.env.example` documents every one you
-set; `vite.config.ts` injects the build's own (commit SHA, compat fingerprint,
-deploy environment). `VITE_*` values are inlined into the
+None are needed to build, run the tests, `pnpm install` or use the app on
+mainnet: `VITE_ALGOD_NETWORK` defaults to mainnet (`src/algorand/network.ts`)
+and `vite.config.ts` fills in `VITE_ZS_ESCROW_APP_ID` from the SDK's preset
+for the network. Only localnet needs the app id set. Keep it that way: a
+setting the app needs in order to work is one a rebuilder, a self-hoster or
+the IPFS workflow can get wrong. `.env.example` documents every one you can
+set; `vite.config.ts` injects the build's own (commit SHA, network, escrow
+app, compat fingerprint, deploy environment). `VITE_*` values are inlined into the
 client bundle, so they must be public; anything else is server-only
 (`createServerFn`, middleware, `.server.ts`).
 
@@ -276,7 +279,10 @@ the `verify:*-dce` scripts check that.
 
 `main` deploys to production on Vercel and, after CI passes, publishes the
 static IPFS build (`.github/workflows/ipfs.yml`, whose header has the
-details).
+details). That build is `pnpm build:static`, and it must stay reproducible:
+the README's "Verify the IPFS copy" tells anyone to rebuild a commit and
+compare CIDs. Anything that puts a build time, a path or another
+per-machine value into `dist/client` breaks that.
 
 **zerosignal.ai is fronted by the marketing project, not by this app.** The
 Astro site `zerosignal-website` owns the domain and proxies a hand-maintained

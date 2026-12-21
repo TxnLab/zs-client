@@ -77,8 +77,6 @@ function defaultAlgodEndpointForNetwork(network: Network): string {
  * in `.env.example`) would send that node's credential to whatever host the
  * user typed into a settings field that never mentions tokens — the token is
  * the deployment's, not theirs, and it would leave on every request.
- *
- * Defaults to testnet.
  */
 export function resolveAlgodConfig(): AlgodConfig {
   const network = resolveNetwork()

@@ -1,6 +1,7 @@
 import { RouterClient } from '@txnlab/haystack-router'
 
 import {
+  FREE_TIER_ROUTER_API_KEY,
   deserializeSwapQuote,
   parseSwapQuoteInput,
   parseSwapTxnsInput,
@@ -34,18 +35,10 @@ import {
  */
 
 /**
- * The free-tier tracking key published in `@txnlab/haystack-router`'s own
- * JSDoc as the example key. Baking it into the bundle is deliberate and is NOT
- * a loosening of the `VITE_FUNDER_MNEMONIC` rule that `vite.config.ts`
- * enforces: that guard's reasoning is *immutable bundle + unrotatable +
- * custodies real value*, and this key fails only the first two clauses. It
- * authorizes no privileged operation, moves no funds, and is already public.
- *
- * `VITE_ZS_ROUTER_API_KEY` overrides it, so a ZeroSignal-specific key can be
- * swapped in later — for rate-limit attribution — without a code change.
+ * `VITE_ZS_ROUTER_API_KEY` overrides the free key, so a ZeroSignal-specific
+ * one can be swapped in later — for rate-limit attribution — without a code
+ * change.
  */
-const FREE_TIER_ROUTER_API_KEY = '1b72df7e-1131-4449-8ce1-29b79dd3f51e'
-
 function resolveApiKey(): string {
   const override = import.meta.env.VITE_ZS_ROUTER_API_KEY
   return typeof override === 'string' && override.length > 0 ? override : FREE_TIER_ROUTER_API_KEY

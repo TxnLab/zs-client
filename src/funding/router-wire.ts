@@ -23,6 +23,17 @@ import type { SwapQuote, SwapTransaction } from '@txnlab/haystack-router'
  * sites stay agnostic about which implementation they reached.
  */
 
+/**
+ * The free-tier tracking key published in `@txnlab/haystack-router`'s own
+ * JSDoc as the example key, and the default on both paths. Baking it into the
+ * bundle is deliberate and is NOT a loosening of the `VITE_FUNDER_MNEMONIC`
+ * rule that `vite.config.ts` enforces: that guard's reasoning is *immutable
+ * bundle + unrotatable + custodies real value*, and this key fails only the
+ * first two clauses. It authorizes no privileged operation, moves no funds, and
+ * is already public.
+ */
+export const FREE_TIER_ROUTER_API_KEY = '1b72df7e-1131-4449-8ce1-29b79dd3f51e'
+
 type JsonLike = string | number | boolean | null | JsonLike[] | { [k: string]: JsonLike }
 
 export type SerializedSwapQuote = Omit<SwapQuote, 'quote' | 'amount' | 'timing'> & {
