@@ -1,12 +1,4 @@
-/**
- * Shared vocabulary for the card ("buy with fiat") on-ramp lane.
- *
- * The card lane currently opens Unifold directly. The provider id remains for
- * the disconnected Coinbase-selection helper, which is retained in case that
- * fallback is restored later.
- */
-
-export type OnrampProviderId = 'unifold' | 'coinbase'
+// Shared vocabulary for the card ("buy with fiat") on-ramp lane.
 
 /**
  * What the on-ramp delivers to the user's Algorand address.

@@ -4,10 +4,8 @@
  *
  * When set, the app must never invoke a `createServerFn` endpoint — there
  * is no server to handle it. The card/crypto onramp lane is gated off in a
- * static build: the retired Coinbase implementation
- * (`src/funding/coinbase-server.ts`) is a real secret, irreducibly
- * server-side, and its Unifold replacement is mainnet-only — the static
- * target keeps the direct-deposit lane as its sole funding entry.
+ * static build: Unifold is mainnet-only, so the static target keeps the
+ * direct-deposit lane as its sole funding entry.
  *
  * The ALGO→USDC auto-swap used to be on that list. It is not backend-bound:
  * the Haystack Router's key is a non-secret query param and the router is
@@ -60,17 +58,15 @@ export function hasFunder(): boolean {
  * Whether a Unifold publishable key is configured for this build.
  *
  * Records whether the Unifold key required by the "Buy with card" lane is
- * present. A `pk_` publishable key is *meant* to ship to the browser —
- * unlike the un-prefixed `COINBASE_CDP_*` secrets, which stay server-side
- * behind `createServerFn` — so the `VITE_` prefix is correct here.
+ * present. A `pk_` publishable key is *meant* to ship to the browser, so the
+ * `VITE_` prefix is correct here.
  *
  * `VITE_`-prefixed env is statically replaced at build time, so this is
  * effectively a build-time decision, the same property `hasFunder()` relies
- * on. The current card lane does not fall back to Coinbase when the key is
- * absent.
+ * on. The card lane has no fallback provider when the key is absent.
  *
  * Unifold's testnet mode covers only Sepolia / Base Sepolia USDC — never
- * Algorand — so the Unifold lane is mainnet-only, exactly like Coinbase.
+ * Algorand — so the Unifold lane is mainnet-only.
  */
 export function hasUnifold(): boolean {
   return Boolean(import.meta.env.VITE_UNIFOLD_PUBLISHABLE_KEY)

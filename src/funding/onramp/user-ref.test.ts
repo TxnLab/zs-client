@@ -13,10 +13,9 @@ function base64urlToBytes(s: string): Uint8Array {
 }
 
 describe('addressToOnrampUserRef', () => {
-  it('stays within the Coinbase 50-char partnerUserId limit', () => {
+  it('is a 43-char ref, shorter than the address', () => {
     expect(ADDRESS.length).toBe(58)
     const ref = addressToOnrampUserRef(ADDRESS)
-    expect(ref.length).toBeLessThanOrEqual(50)
     expect(ref.length).toBe(43)
   })
 

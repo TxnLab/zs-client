@@ -10,8 +10,7 @@
  *
  * This is the mainnet analog of the old browser-inlined `VITE_FUNDER_MNEMONIC`
  * testnet funder: the funder key lives here in a server-only, rotatable env var
- * (`SPONSOR_FUNDER_MNEMONIC`) and never reaches the bundle. Mirrors the
- * `coinbase-server.ts` createServerFn secret-holding pattern.
+ * (`SPONSOR_FUNDER_MNEMONIC`) and never reaches the bundle.
  *
  * This file is the thin `createServerFn` wrapper — the tested anti-sybil
  * sequencing lives in `sponsor-grant.ts` ({@link executeSponsorGrant}); here we

@@ -585,7 +585,7 @@ describe('onboarding flow', () => {
     render(<Harness showCardLane={false} />)
     await flushBalanceRead()
     const dialog = screen.getByTestId('onboarding-dialog')
-    // The Coinbase onramp is a server function that doesn't exist here.
+    // The static build has no card lane.
     expect(dialog.textContent).not.toContain('Pay with card')
     // One lane left, so nothing to choose between — and the rail + the modal's
     // screen-reader description stop naming a card path.
@@ -1009,8 +1009,8 @@ describe('onboarding Unifold card lane', () => {
       destinationTokenSymbol: 'ALGO',
       recipientAddress: ADDRESS,
     })
-    // Unifold renders in-page, so unlike the Coinbase method there is no tab hop
-    // and nothing to redirect back to.
+    // Unifold renders in-page, so there is no tab hop and nothing to redirect
+    // back to.
     expect(config).not.toHaveProperty('redirectUrl')
   })
 

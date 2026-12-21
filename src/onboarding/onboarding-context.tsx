@@ -159,9 +159,9 @@ export interface OnboardingContextValue {
   address: string | null
   balances: AccountBalances | null
   cardLaneEnabled: boolean
-  /** Render the card lane at all. False in the static build, where the Coinbase
-   * onramp's server function doesn't exist (distinct from `cardLaneEnabled`,
-   * which keeps the lane visible but disabled). */
+  /** Render the card lane at all. False in the static build, which has no
+   * card lane (distinct from `cardLaneEnabled`, which keeps the lane visible
+   * but disabled). */
   showCardLane: boolean
   railState: OnboardingRailState
   /** Block the composer: the account isn't funded yet (USDC balance is $0).
