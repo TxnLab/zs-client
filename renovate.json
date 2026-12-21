@@ -18,6 +18,45 @@
       "groupName": "minor and patch"
     },
     {
+      "description": "Keys, signing, chain and funding libraries get their own weekly PR, reviewed as a Keys/Money change (REVIEW.md).",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": [
+        "@noble/**",
+        "@scure/**",
+        "algosdk",
+        "@algorandfoundation/**",
+        "age-encryption",
+        "@solana/**",
+        "@txnlab/haystack-router",
+        "@unifold/**",
+        "@stripe/**"
+      ],
+      "groupName": "crypto and funding"
+    },
+    {
+      "description": "React and UI component libraries get their own weekly PR, since their breakage shows in rendering and interaction tests.",
+      "matchManagers": ["npm"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchPackageNames": [
+        "react",
+        "react-dom",
+        "react-redux",
+        "radix-ui",
+        "@radix-ui/**",
+        "vaul",
+        "sonner",
+        "lucide-react",
+        "@lobehub/**",
+        "tailwindcss",
+        "@tailwindcss/**",
+        "tailwind-merge",
+        "tw-animate-css",
+        "@fontsource-variable/**"
+      ],
+      "groupName": "UI"
+    },
+    {
       "description": "A major opens only after it is ticked in the Dependency Dashboard, so the first run does not flood the repo.",
       "matchUpdateTypes": ["major"],
       "dependencyDashboardApproval": true
