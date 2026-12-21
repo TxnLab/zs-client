@@ -4,14 +4,25 @@
  */
 export type Network = 'localnet' | 'testnet' | 'mainnet'
 
-export function resolveNetwork(): Network {
-  const rawNetwork = (import.meta.env.VITE_ALGOD_NETWORK ?? 'testnet').toLowerCase()
-  if (rawNetwork !== 'localnet' && rawNetwork !== 'testnet' && rawNetwork !== 'mainnet') {
+/**
+ * A `VITE_ALGOD_NETWORK` value as the network it names. Unset is mainnet, as in
+ * the SDK's `resolveNetwork`, so a checkout builds the app users run with
+ * nothing set. Blank counts as unset too: a GitHub Actions variable that isn't
+ * defined expands to ''. vite.config.ts reads it through this, so the build's
+ * guards and the bundle agree on the network.
+ */
+export function parseNetwork(raw: string | undefined): Network {
+  const name = (raw || 'mainnet').toLowerCase()
+  if (name !== 'localnet' && name !== 'testnet' && name !== 'mainnet') {
     throw new Error(
-      `VITE_ALGOD_NETWORK must be localnet|testnet|mainnet (case-insensitive), got ${JSON.stringify(rawNetwork)}`,
+      `VITE_ALGOD_NETWORK must be localnet|testnet|mainnet (case-insensitive), got ${JSON.stringify(raw)}`,
     )
   }
-  return rawNetwork as Network
+  return name as Network
+}
+
+export function resolveNetwork(): Network {
+  return parseNetwork(import.meta.env.VITE_ALGOD_NETWORK)
 }
 
 /**

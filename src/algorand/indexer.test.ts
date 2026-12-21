@@ -12,15 +12,15 @@ beforeEach(() => {
 })
 
 describe('resolveIndexerConfig', () => {
-  it('defaults to testnet when no env is set', () => {
+  it('defaults to mainnet when no env is set', () => {
     // A local `.env` is loaded into import.meta.env during the test run, so
     // stub the relevant keys to undefined to exercise the no-env path.
     vi.stubEnv('VITE_ALGOD_NETWORK', undefined)
     vi.stubEnv('VITE_INDEXER_ENDPOINT', undefined)
     vi.stubEnv('VITE_INDEXER_TOKEN', undefined)
     expect(resolveIndexerConfig()).toEqual({
-      network: 'testnet',
-      endpoint: 'https://testnet-idx.4160.nodely.dev',
+      network: 'mainnet',
+      endpoint: 'https://mainnet-idx.4160.nodely.dev',
       token: '',
     })
   })

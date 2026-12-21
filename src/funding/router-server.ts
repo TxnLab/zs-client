@@ -2,6 +2,7 @@ import { createServerFn } from '@tanstack/react-start'
 import { RouterClient } from '@txnlab/haystack-router'
 
 import {
+  FREE_TIER_ROUTER_API_KEY,
   deserializeSwapQuote,
   parseSwapQuoteInput,
   parseSwapTxnsInput,
@@ -15,9 +16,10 @@ import {
 
 /**
  * Server-side wrapper around the Haystack Router SDK, used by the Vercel
- * build. The router's API key is read from `HAY_ROUTER_API_KEY` (note: no
- * VITE_ prefix — this MUST NOT leak into the client bundle). The browser calls
- * these two server fns instead of holding the key itself: one to fetch a
+ * build and the dev server. The router's API key is read from
+ * `HAY_ROUTER_API_KEY` (note: no VITE_ prefix — this MUST NOT leak into the
+ * client bundle), or is the free tracking key when that is unset. The browser
+ * calls these two server fns instead of holding the key itself: one to fetch a
  * quote, one to fetch the unsigned swap transactions. Signing + submission
  * stay client-side via SwapComposer.
  *
@@ -31,12 +33,10 @@ let cachedRouter: RouterClient | undefined
 
 function getServerRouterClient(): RouterClient {
   if (cachedRouter) return cachedRouter
-  const apiKey = process.env.HAY_ROUTER_API_KEY
-  if (!apiKey) {
-    throw new Error(
-      'HAY_ROUTER_API_KEY not set — request one from support@txnlab.dev to enable mainnet swaps.',
-    )
-  }
+  // A checkout run with nothing set is on mainnet, where the convert path has no
+  // stub, so without a key of its own it swaps on the free one, as the static
+  // build does.
+  const apiKey = process.env.HAY_ROUTER_API_KEY || FREE_TIER_ROUTER_API_KEY
   cachedRouter = new RouterClient({ apiKey })
   return cachedRouter
 }

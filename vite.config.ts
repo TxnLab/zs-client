@@ -8,6 +8,8 @@ import { nitro } from 'nitro/vite'
 import viteReact from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 import { nodePolyfills } from 'vite-plugin-node-polyfills'
+import { resolveNetwork as resolveSdkNetwork } from '@txnlab/zerosignal'
+import { parseNetwork } from './src/algorand/network.ts'
 
 // Resolve the deploying commit SHA at config time. Order:
 //   1. Vercel build env  2. manual override  3. local git  4. dev fallback.
@@ -193,12 +195,14 @@ export default defineConfig(({ mode, command, isPreview }) => {
   // gated on `hasFunder()`). This makes a MainNet bundle with an inlined
   // funder key unbuildable, belt-and-suspenders with removing the var from
   // the production env. TestNet dev (network=testnet) keeps the funder.
-  const network = (env.VITE_ALGOD_NETWORK ?? process.env.VITE_ALGOD_NETWORK ?? '').toLowerCase()
+  // `||`, not `??`: a blank value is unset here, as parseNetwork reads it.
+  const network = parseNetwork(env.VITE_ALGOD_NETWORK || process.env.VITE_ALGOD_NETWORK)
   if (network === 'mainnet' && (env.VITE_FUNDER_MNEMONIC || process.env.VITE_FUNDER_MNEMONIC)) {
     throw new Error(
-      'VITE_FUNDER_MNEMONIC must be unset for a MainNet build (VITE_ALGOD_NETWORK=mainnet): ' +
+      'VITE_FUNDER_MNEMONIC must be unset for a MainNet build (VITE_ALGOD_NETWORK unset or mainnet): ' +
         'a funder key custodying real value must never be inlined into the public bundle. ' +
-        'MainNet self-funds new accounts (no auto-funder) — unset VITE_FUNDER_MNEMONIC before building.',
+        'MainNet self-funds new accounts (no auto-funder). Unset VITE_FUNDER_MNEMONIC, or set ' +
+        'VITE_ALGOD_NETWORK=testnet for a testnet funder.',
     )
   }
 
@@ -220,10 +224,11 @@ export default defineConfig(({ mode, command, isPreview }) => {
     (env.VITE_ZS_DEV_TEE_UNPUBLISHED || process.env.VITE_ZS_DEV_TEE_UNPUBLISHED)
   ) {
     throw new Error(
-      'VITE_ZS_DEV_TEE_UNPUBLISHED must be unset for a static or MainNet build: ' +
-        'it widens the bundled TEE allowlist, and an immutable IPFS bundle could never be ' +
-        'rotated back to the published references. Unset it (and the VITE_ZS_DEV_TEE_* lists) ' +
-        'before building; they are for a local dev client only.',
+      'VITE_ZS_DEV_TEE_UNPUBLISHED must be unset for a static or MainNet build ' +
+        '(VITE_ALGOD_NETWORK unset or mainnet): it widens the bundled TEE allowlist, and an ' +
+        'immutable IPFS bundle could never be rotated back to the published references. Unset ' +
+        'it (and the VITE_ZS_DEV_TEE_* lists), or set VITE_ALGOD_NETWORK=testnet for a local ' +
+        'dev client.',
     )
   }
 
@@ -278,14 +283,49 @@ export default defineConfig(({ mode, command, isPreview }) => {
   // and to the loadEnv() call above for downstream config consumers.
   process.env.VITE_ZS_COMMIT_SHA = buildSha
 
+  // Mainnet and testnet take the SDK's preset app id when none is set.
+  // Localnet has none: its app is whatever the bootstrap deployed, so a build
+  // refuses to go without one, and src/algorand/escrow-app-id.ts refuses to run.
+  const presetAppIds = {
+    testnet: String(resolveSdkNetwork({ network: 'testnet' }).escrowAppId),
+    mainnet: String(resolveSdkNetwork({ network: 'mainnet' }).escrowAppId),
+  }
+  const setAppId = env.VITE_ZS_ESCROW_APP_ID || process.env.VITE_ZS_ESCROW_APP_ID || ''
+  const escrowAppId = setAppId || (network === 'localnet' ? '' : presetAppIds[network])
+  if (command === 'build' && !escrowAppId) {
+    throw new Error(
+      'VITE_ZS_ESCROW_APP_ID must be set for a localnet build: localnet has no preset escrow ' +
+        'app. Use the app id your bootstrap printed.',
+    )
+  }
+  // An app id is one chain's; the other's algod has no such app, and discovery
+  // finds no operators. The pair comes from an old .env.local, which set
+  // mainnet's id while the network defaulted to testnet.
+  for (const [other, id] of Object.entries(presetAppIds)) {
+    if (other !== network && setAppId === id) {
+      throw new Error(
+        `VITE_ZS_ESCROW_APP_ID=${id} is ${other}'s escrow app, but the network is ${network}. ` +
+          `Remove it to use ${network}'s, or set VITE_ALGOD_NETWORK=${other}.`,
+      )
+    }
+  }
+  // The resolved pair goes in through `define`, so a build with them unset is
+  // byte-identical to one that spells out the defaults, and a rebuild of the
+  // IPFS copy needs no settings. Not through process.env like the SHA: when an
+  // env file changes, Vite restarts the dev server in this process, and
+  // loadEnv would let a value written there win over the edited file.
+  const networkDefine = {
+    'import.meta.env.VITE_ALGOD_NETWORK': JSON.stringify(network),
+    ...(escrowAppId
+      ? { 'import.meta.env.VITE_ZS_ESCROW_APP_ID': JSON.stringify(escrowAppId) }
+      : {}),
+  }
+
   // Protocol-compat fingerprint. Baked into the bundle via the SAME mechanism
   // as the SHA above (a VITE_-prefixed process.env value set at config time,
   // which Vite inlines into import.meta.env), and emitted into version.json
   // below so the running client can compare its baked value against the
-  // deploy target's. `escrowAppId` reads the same resolved env as the runtime
-  // resolver (src/algorand/escrow-app-id.ts); `network` reuses the value
-  // resolved for the funder guard above.
-  const escrowAppId = env.VITE_ZS_ESCROW_APP_ID ?? process.env.VITE_ZS_ESCROW_APP_ID ?? ''
+  // deploy target's.
   const compatFingerprint = computeCompatFingerprint(escrowAppId, network)
   process.env.VITE_ZS_COMPAT_FINGERPRINT = compatFingerprint
 
@@ -321,7 +361,7 @@ export default defineConfig(({ mode, command, isPreview }) => {
     // Rolldown) AND inside `optimizeDeps.rolldownOptions.transform.define`
     // (affects dev-mode pre-bundled chunks of node_modules deps — which
     // is where the crashing `readable-stream` CJS code actually lives).
-    define: dropProcessRefs,
+    define: { ...dropProcessRefs, ...networkDefine },
     optimizeDeps: {
       // Pre-bundle deps that Vite would otherwise discover lazily and
       // optimize mid-session — each on-demand optimize emits "optimized

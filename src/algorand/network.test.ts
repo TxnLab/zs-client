@@ -1,8 +1,45 @@
 // @vitest-environment node
+import { resolveNetwork as resolveSdkNetwork } from '@txnlab/zerosignal'
 import algosdk from 'algosdk'
 import { describe, expect, it } from 'vitest'
 
-import { genesisHashBase64Of, genesisHashOf } from './network'
+import { genesisHashBase64Of, genesisHashOf, parseNetwork } from './network'
+
+describe('parseNetwork', () => {
+  it('reads unset as mainnet', () => {
+    expect(parseNetwork(undefined)).toBe('mainnet')
+  })
+
+  // A GitHub Actions variable that isn't defined reaches the build as ''.
+  it('reads blank as mainnet', () => {
+    expect(parseNetwork('')).toBe('mainnet')
+  })
+
+  it.each([
+    ['localnet', 'localnet'],
+    ['TestNet', 'testnet'],
+    ['MAINNET', 'mainnet'],
+  ] as const)('reads %s as %s', (raw, network) => {
+    expect(parseNetwork(raw)).toBe(network)
+  })
+
+  it.each(['betanet', ' mainnet', 'mainnet '])('refuses %j', (raw) => {
+    expect(() => parseNetwork(raw)).toThrow(/VITE_ALGOD_NETWORK must be localnet\|testnet\|mainnet/)
+  })
+})
+
+// vite.config.ts builds against these when no app id is set. Connect keeps its
+// switch-off records in the escrow app the build names, so an SDK bump that
+// moves mainnet's would make every revoked app key read as live again. Such a
+// move has to be a deliberate edit here, not a side effect of the pin.
+describe('the SDK’s preset escrow apps', () => {
+  it.each([
+    ['mainnet', 3628061142n],
+    ['testnet', 765860477n],
+  ] as const)('has %s at %s', (network, appId) => {
+    expect(resolveSdkNetwork({ network }).escrowAppId).toBe(appId)
+  })
+})
 
 // The values algod reports in its suggested params. The Connect worker signs a
 // tombstone call only on the network its build names, by this hash, so a typo

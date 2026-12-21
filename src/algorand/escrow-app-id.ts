@@ -12,10 +12,13 @@ let cachedAppId: bigint | null = null
 
 export function resolveEscrowAppId(): bigint {
   if (cachedAppId !== null) return cachedAppId
+  // vite.config.ts fills this in from the SDK's preset for mainnet and testnet,
+  // so only a localnet build, whose app is whatever the bootstrap deployed,
+  // arrives here without it.
   const raw = import.meta.env.VITE_ZS_ESCROW_APP_ID
   if (!raw)
     throw new Error(
-      'VITE_ZS_ESCROW_APP_ID not set; required to read operator records; copy .env.example to .env.local',
+      'VITE_ZS_ESCROW_APP_ID not set; a localnet build needs the app id its bootstrap printed',
     )
   cachedAppId = BigInt(raw)
   return cachedAppId

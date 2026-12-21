@@ -11,6 +11,7 @@
     "dev": "vite dev --port 3000",
     "dev:host": "vite dev --port 3000 --host",
     "build": "vite build",
+    "build:static": "node scripts/build-static.mjs",
     "verify:build": "node scripts/check-baked-version.mjs",
     "verify:dce": "node scripts/check-dev-closeout-dce.mjs",
     "verify:connectors-dce": "node scripts/check-connectors-dce.mjs",

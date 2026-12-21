@@ -17,8 +17,13 @@ beforeEach(() => {
 })
 
 describe('resolveGqlEndpoint', () => {
-  it('defaults to the testnet endpoint when no network is set', () => {
+  it('defaults to the mainnet endpoint when no network is set', () => {
     vi.stubEnv('VITE_ALGOD_NETWORK', undefined)
+    expect(resolveGqlEndpoint()).toBe(MAINNET_GQL)
+  })
+
+  it('resolves the testnet endpoint', () => {
+    vi.stubEnv('VITE_ALGOD_NETWORK', 'testnet')
     expect(resolveGqlEndpoint()).toBe(TESTNET_GQL)
   })
 

@@ -21,12 +21,12 @@ name: IPFS
 #     FILEBASE_SECRET_KEY  — S3 secret key for that access key
 #   Config (Variable or Secret):
 #     FILEBASE_BUCKET          — name of the Filebase **IPFS-type** bucket
-#     VITE_ZS_ESCROW_APP_ID    — deployed ZeroSignalEscrow app id (REQUIRED, no
-#                                default — the app throws without it; it is
-#                                what on-chain operator/node discovery reads)
-#   Optional config (Variable or Secret):
-#     VITE_ALGOD_NETWORK       — localnet | testnet | mainnet (defaults to
-#                                testnet when unset; set it for a mainnet build)
+#   Optional config (Variable or Secret), for a build other than the mainnet one
+#   users run. Leave both unset for that, so the published CID is the one a
+#   rebuild with nothing set produces (README "Verify the IPFS copy"):
+#     VITE_ALGOD_NETWORK       — localnet | testnet | mainnet (unset is mainnet)
+#     VITE_ZS_ESCROW_APP_ID    — ZeroSignalEscrow app id (unset is the SDK's
+#                                preset for that network)
 #   Optional — site auto-publish (set BOTH to repoint the live URL):
 #     FILEBASE_SITE_NAME       — your Filebase Site name (the part before
 #                                `.myfilebase.site`; the suffix is appended if
@@ -86,30 +86,19 @@ jobs:
       - uses: ./.github/actions/setup-node-pnpm
 
       - name: Build static bundle
+        # Builds dist/client with the shell's prerender time pinned and
+        # index.html in place, so the CID below is the one a rebuild of this
+        # commit produces. See scripts/build-static.mjs.
         env:
-          VITE_ZS_STATIC_BUILD: '1'
           # Read config from EITHER namespace: GitHub keeps Variables and
           # Secrets separate, and `vars.X` cannot see a value stored as a
           # Secret (nor vice-versa). These are public values (compiled into
           # the downloadable bundle), so a Variable is their natural home,
-          # but accepting both avoids a vars-vs-secrets foot-gun.
-          #
-          # VITE_ALGOD_NETWORK is optional → defaults to testnet. The
-          # `|| 'testnet'` tail matters: an unset var/secret expands to an
-          # empty string, and `'' ?? 'testnet'` in code would keep '' and
-          # fail the localnet|testnet|mainnet validation at runtime.
-          VITE_ALGOD_NETWORK: ${{ vars.VITE_ALGOD_NETWORK || secrets.VITE_ALGOD_NETWORK || 'testnet' }}
+          # but accepting both avoids a vars-vs-secrets foot-gun. An unset
+          # one expands to '', which vite.config.ts reads as unset.
+          VITE_ALGOD_NETWORK: ${{ vars.VITE_ALGOD_NETWORK || secrets.VITE_ALGOD_NETWORK }}
           VITE_ZS_ESCROW_APP_ID: ${{ vars.VITE_ZS_ESCROW_APP_ID || secrets.VITE_ZS_ESCROW_APP_ID }}
-          # The deploying commit, surfaced in-app via version.json polling.
-          VITE_ZS_COMMIT_SHA: ${{ github.sha }}
-        run: |
-          # No default for the escrow app id — fail the build rather than
-          # publish a CID whose app throws on first operator-discovery read.
-          if [ -z "$VITE_ZS_ESCROW_APP_ID" ]; then
-            echo "::error::VITE_ZS_ESCROW_APP_ID must be set as a repo Variable or Secret (no default)."
-            exit 1
-          fi
-          pnpm build
+        run: pnpm build:static
 
       - name: Verify baked version values inlined
         # Fail the publish if the baked commit SHA / compat fingerprint didn't
@@ -122,13 +111,6 @@ jobs:
           pnpm verify:connect-dce
           pnpm verify:dce
           pnpm verify:connectors-dce
-
-      - name: Materialize static SPA entry
-        # TanStack Start SPA mode prerenders the app shell to `_shell.html`
-        # and relies on the Start server to serve it. A static host / IPFS
-        # gateway serves `index.html`, so copy the shell into place; the
-        # `_redirects` rule then routes every deep link to it.
-        run: cp dist/client/_shell.html dist/client/index.html
 
       - name: Pack dist/client into a CAR
         run: |

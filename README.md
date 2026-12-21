@@ -28,9 +28,17 @@ accounts). Agent-facing guidance is in [`AGENTS.md`](./AGENTS.md).
 
 ```bash
 pnpm install
-cp .env.example .env.local   # discovery needs VITE_ZS_ESCROW_APP_ID from it
-pnpm dev                     # http://localhost:3000
+pnpm dev                     # http://localhost:3000, on mainnet
 ```
+
+Nothing needs setting to run against mainnet: the network defaults to mainnet
+and the escrow app id to the SDK's preset for it. `.env.example` lists what
+you can set, such as `VITE_ALGOD_NETWORK=testnet`; copy the lines you want
+into `.env.local`, and restart `pnpm dev` after changing or removing one.
+A passkey belongs to the origin it was made on, so an
+account made on localhost lives there. An account's recovery phrase moves it
+to a new passkey on any origin, funds and chat history included, and closes
+the old one.
 
 `pnpm dev` always uses port 3000; for another, run `pnpm exec vite dev --port <n>`.
 `scripts/check.sh` runs format, lint, typecheck and tests, and
@@ -81,32 +89,32 @@ serves.
 
 | Var | Default | Purpose |
 |---|---|---|
-| `VITE_ZS_ESCROW_APP_ID` | testnet app in `.env.example` | ZeroSignalEscrow app id. Resolved by `resolveEscrowAppId` (`src/algorand/escrow-app-id.ts`) and handed to the SDK, whose `completeOpenGroup` finishes the node's pre-signed open group. |
-| `VITE_FUNDER_MNEMONIC` | *(unset)* | Testnet-only mnemonic for the cold-start auto-funder (`src/auth/sign-submit.ts`). `vite.config.ts` refuses a mainnet or static build with it set. See `.env.example` for the full warning. |
+| `VITE_ALGOD_NETWORK` | `mainnet` | `localnet`, `testnet` or `mainnet`. Unset or blank is mainnet (`src/algorand/network.ts`). |
+| `VITE_ZS_ESCROW_APP_ID` | the SDK's preset for the network | ZeroSignalEscrow app id; required on localnet, which has no preset. `vite.config.ts` fills in the default, `resolveEscrowAppId` (`src/algorand/escrow-app-id.ts`) reads it, and the SDK's `completeOpenGroup` finishes the node's pre-signed open group with it. |
+| `VITE_FUNDER_MNEMONIC` | *(unset)* | Testnet-only mnemonic for the cold-start auto-funder (`src/auth/sign-submit.ts`), so it needs `VITE_ALGOD_NETWORK=testnet`. `vite.config.ts` refuses a mainnet or static build with it set. See `.env.example` for the full warning. |
 | `VITE_ZS_PROXY_TARGET` | *(unset)* | Optional CORS fallback: mounts a Vite dev-server proxy forwarding `/zs/*` to this origin. See "CORS fallback" below. |
-| `HAY_ROUTER_API_KEY` | *(unset on testnet)* | Server-only Haystack Router API key for the mainnet ALGO → USDC swap on the Vercel build (`src/funding/router-server.ts`). Request one from support@txnlab.dev. Testnet/localnet falls back to a stub quote. |
+| `HAY_ROUTER_API_KEY` | the public tracking key | Server-only Haystack Router API key for the mainnet ALGO → USDC swap on the Vercel build and the dev server (`src/funding/router-server.ts`). Request your own from support@txnlab.dev. Testnet and localnet use a stub quote and no key. |
 | `VITE_ZS_ROUTER_API_KEY` | *(public default)* | Optional router key for the browser-side swap in the static build (`src/funding/router-client.ts`). Defaults to the public tracking key. |
 
 ### Quickstart: talking to a deployed node
 
-1. `cp .env.example .env.local`
-2. Optionally, set `VITE_FUNDER_MNEMONIC` to a 25-word testnet mnemonic for
-   an account funded with ALGO + vUSDC. The auto-funder
-   (`src/auth/sign-submit.ts`) seeds freshly derived accounts off it. Without
-   it, a new account funds itself from ALGO you deposit, as on mainnet.
+Run `pnpm dev` and open `/chat`. With nothing set it reads mainnet's escrow
+app, and the on-chain operator picker handles `(baseUrl, recipient, model,
+contextWindow, maxOutputTokens)` from there, all driven by the
+`/v1/zs/details` per-operator probe. The USDC asset id is read from the
+escrow app's global state. Every turn goes through the SDK Client, sealed and
+receipt-checked.
 
-`VITE_ZS_ESCROW_APP_ID` ships a working testnet default in
-`.env.example`, so no edit is needed unless you want to override it;
-the USDC asset id is read from the escrow app's global state. Run
-`pnpm dev` and open `/chat` — the on-chain
-operator picker handles `(baseUrl, recipient, model, contextWindow,
-maxOutputTokens)` from there, all driven by the `/v1/zs/details`
-per-operator probe. Every turn goes through the SDK Client, sealed
-and receipt-checked.
+For testnet, put `VITE_ALGOD_NETWORK=testnet` in `.env.local`; the escrow app
+id follows the network unless `VITE_ZS_ESCROW_APP_ID` is set there too. You
+can also set `VITE_FUNDER_MNEMONIC` there to a 25-word testnet mnemonic for an
+account funded with ALGO + vUSDC. The auto-funder (`src/auth/sign-submit.ts`)
+seeds freshly derived accounts off it. Without it, a new account funds itself
+from ALGO you deposit, as on mainnet.
 
-When no testnet operator is online, the picker says "No operators are
-available right now"; that is the network's state, not a broken setup. To run
-a turn end to end without one, use the local runbook below.
+When no operator is online, the picker says "No operators are available right
+now"; that is the network's state, not a broken setup. To run a turn end to
+end without one, use the local runbook below.
 
 ### Local live-test runbook
 
@@ -131,8 +139,8 @@ VITE_ZS_PRIVACY=0
 `VITE_ZS_ALLOW_LOCALHOST=1` matters for any node at `127.0.0.1`, on any
 network: without it the catalog's SSRF guard drops the node and the picker
 never finds it. Leave `VITE_FUNDER_MNEMONIC` unset, or set it to a funded
-localnet account: a testnet funder copied from `.env.example` doesn't exist
-on localnet, and registration leaves the new account unprovisioned.
+localnet account: a testnet funder doesn't exist on localnet, and
+registration leaves the new account unprovisioned.
 
 Run `pnpm dev`, create an account with a passkey, fund it from the localnet
 KMD wallet as `LOCALNET.md` describes, and open http://localhost:3000/chat.
@@ -164,3 +172,30 @@ expected path.
 If the dev-proxy table printed by `pnpm dev` does not show `/zs`,
 confirm `.env.local` is present and restart the dev server — Vite reads
 env files on startup via `loadEnv`.
+
+## Verify the IPFS copy
+
+[ipfs.zerosignal.ai](https://ipfs.zerosignal.ai) serves the static build of a
+commit on `main`, and a rebuild of that commit gives the same files and the
+same IPFS CID. To check it:
+
+```bash
+curl -s https://ipfs.zerosignal.ai/version.json        # its commitSha
+curl -sI https://ipfs.zerosignal.ai | grep -i ^x-ipfs-roots   # its CID
+
+git clone https://github.com/TxnLab/zs-client && cd zs-client
+git checkout <commitSha>
+# Node 22.24.0, the version in .github/actions/setup-node-pnpm/action.yml;
+# pnpm comes from package.json's packageManager.
+pnpm install --frozen-lockfile
+pnpm build:static
+pnpm exec ipfs-car pack dist/client --output site.car
+pnpm exec ipfs-car roots site.car                      # compare with x-ipfs-roots
+```
+
+Build from a fresh clone with no `.env` or `.env.local`, in a shell that
+exports no `VITE_` variable and no `NODE_ENV`: those are compiled into the
+bundle and change the CID. `pnpm build:static` (`scripts/build-static.mjs`)
+needs no settings; it pins the one time the build would otherwise write into
+the page shell to the commit's. CI logs the same CID in its "Publish static
+IPFS build" job (`.github/workflows/ipfs.yml`).

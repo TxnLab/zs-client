@@ -12,7 +12,7 @@
  * Required env (typically loaded from `.env.local` — but Vitest does NOT
  * load `.env` files automatically, so source them or pass them inline):
  *
- *   VITE_ALGOD_NETWORK=testnet            (default; can be omitted)
+ *   VITE_ALGOD_NETWORK=testnet            (unset is mainnet)
  *   VITE_FUNDER_MNEMONIC=<25-word mnemonic of a funded TestNet account>
  *   VITE_ZS_USDC_ASA_ID=749134291      (TestNet vUSDC)
  *

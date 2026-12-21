@@ -10,7 +10,8 @@ has the full prose for each variable.
   privileged, and custodies no value — see the reasoning next to the funder
   guard in `vite.config.ts`. Set this to a dedicated key when rate-limit
   attribution starts to matter. Distinct from `HAY_ROUTER_API_KEY`, which stays
-  server-only and backs the Vercel path.
+  server-only and backs the Vercel path; unset, that path uses the free key too,
+  so a checkout can swap on mainnet with nothing set.
 
 - `VITE_UNIFOLD_PUBLISHABLE_KEY` — Unifold publishable key (`pk_test_…` /
   `pk_live_…`), the sole third-party provider on both funding surfaces. Two-lane
