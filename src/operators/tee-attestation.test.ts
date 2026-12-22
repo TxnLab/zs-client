@@ -21,6 +21,7 @@ import {
   teeConnectorVerdict,
   teeMeasurementChecked,
   teeNodeRefFor,
+  teeSealedToModelEnclaves,
   teeUpstreamAppraised,
   teeVerdictPosture,
   waitForConnectorVerdict,
@@ -219,6 +220,34 @@ describe('teeUpstreamAppraised', () => {
     expect(
       teeUpstreamAppraised({ ...nodeRef(), status: fakeTeeStatus() }, bindingWith(appraised())),
     ).toBe(true)
+  })
+})
+
+describe('teeSealedToModelEnclaves', () => {
+  const sealed = (over: Partial<TEEStatus> = {}) =>
+    fakeTeeStatus({ upstreamAppraised: true, sealedToModelEnclaves: true, ...over })
+
+  it('holds when the verdict says the checked enclave runs the model', () => {
+    expect(teeSealedToModelEnclaves(undefined, bindingWith(sealed()))).toBe(true)
+    expect(teeSealedToModelEnclaves({ ...nodeRef(), status: sealed() })).toBe(true)
+  })
+
+  it('fails without that fact, or without what the tier itself needs', () => {
+    const front = fakeTeeStatus({ upstreamAppraised: true })
+    expect(teeSealedToModelEnclaves(undefined, bindingWith(front))).toBe(false)
+    expect(teeSealedToModelEnclaves(undefined, bindingWith(sealed({ verified: false })))).toBe(
+      false,
+    )
+    expect(
+      teeSealedToModelEnclaves(undefined, bindingWith(sealed({ upstreamCarveOuts: ['debug'] }))),
+    ).toBe(false)
+    expect(teeSealedToModelEnclaves(nodeRef())).toBe(false)
+  })
+
+  it('reads the binding before the held status', () => {
+    const held = { ...nodeRef(), status: sealed() }
+    const front = bindingWith(fakeTeeStatus({ upstreamAppraised: true }))
+    expect(teeSealedToModelEnclaves(held, front)).toBe(false)
   })
 })
 
@@ -853,6 +882,37 @@ describe('the connector verdict', () => {
         ),
       ).toBe('not-attested')
     })
+
+    // The appraisal is of the router. No enclave stands behind an image API,
+    // whichever host serves it.
+    it.each(['https://api.x.ai/v1', 'https://inference.tinfoil.sh/v1'])(
+      'refuses a node that sends image prompts to %s',
+      (image_upstream_base_url) => {
+        const posture = { ...TINFOIL, image_upstream_base_url }
+        expect(teeConnectorVerdict(appraised({ posture }))).toBe('not-attested')
+        // Nor does xAI's kind of evidence admit it beside the appraisal.
+        expect(
+          teeConnectorVerdict(appraised({ posture: { ...posture, zero_retention: true } })),
+        ).toBe('not-attested')
+      },
+    )
+  })
+
+  // The card names one host, and the image tool's prompt can carry connector
+  // content, so images have to go to that host too.
+  it('qualifies when images go to the same named upstream as text', () => {
+    const posture = { ...NAMED_UPSTREAM, image_upstream_base_url: 'https://api.x.ai/v1/images' }
+    expect(teeConnectorVerdict(checked(verdict({ posture })))).toBe('attested-passthrough')
+  })
+
+  it.each([
+    ['another provider', 'https://images.example/v1'],
+    ['a lookalike of the named one', 'https://api.x.ai.attacker.example/v1'],
+    ['the named one over plain http', 'http://api.x.ai/v1'],
+    ['an unparseable url', 'not a url'],
+  ])('refuses a node that sends image prompts to %s', (_label, image_upstream_base_url) => {
+    const posture = { ...NAMED_UPSTREAM, image_upstream_base_url }
+    expect(teeConnectorVerdict(checked(verdict({ posture })))).toBe('not-attested')
   })
 
   it.each([

@@ -5239,6 +5239,15 @@ describe('<ModelPicker> upstream_attested renders only on the verdict', () => {
     const badge = await badgeFor(fakeTeeStatus({ upstreamAppraised: true }))
     expect(badge.dataset.tier).toBe('upstream_attested')
     expect(badge.dataset.tone).toBe('mechanism')
+    expect(badge.getAttribute('aria-label')).toBe('Upstream enclave checked')
+  })
+
+  it('says which enclave was checked when the verdict shows it runs the model', async () => {
+    const badge = await badgeFor(
+      fakeTeeStatus({ upstreamAppraised: true, sealedToModelEnclaves: true }),
+    )
+    expect(badge.dataset.tier).toBe('upstream_attested')
+    expect(badge.getAttribute('aria-label')).toBe('Model enclave checked')
   })
 
   it('shows the unstated chip for an attested node with no appraisal', async () => {

@@ -562,6 +562,21 @@ export function teeUpstreamAppraised(ref: TeeNodeRef | undefined, binding?: TeeB
 }
 
 /**
+ * Whether the node sends every prompt sealed to an enclave that runs the model
+ * and that it checked itself. A node that also sends images to a hosted API
+ * reads false for its chat models too: the verdict is per node, and SPEC § 3c
+ * gives such a node the weaker wording. Picks the `upstream_attested` badge's
+ * wording, from the same status as `teeUpstreamAppraised` and display only.
+ */
+export function teeSealedToModelEnclaves(
+  ref: TeeNodeRef | undefined,
+  binding?: TeeBinding,
+): boolean {
+  const status = binding?.status ?? ref?.status
+  return statusUpstreamAppraised(status) && status?.sealedToModelEnclaves === true
+}
+
+/**
  * Whether connector content may go to a node: the operator can't read it there.
  * Stricter than
  * `isTeeAttested`, because it also reads where the attested software sends the
@@ -569,10 +584,10 @@ export function teeUpstreamAppraised(ref: TeeNodeRef | undefined, binding?: TeeB
  *
  * - `sealed-local`: it stays on the node.
  * - `attested-passthrough`: it goes to one named upstream in PASSTHROUGH_ROUTES,
- *   over https, on the evidence that route names.
+ *   over https, on the evidence that route names, image prompts included.
  * - `not-attested`: a judgement, including an attested node that makes no
- *   posture claim, or forwards to an upstream without the evidence its route
- *   needs.
+ *   posture claim, forwards to an upstream without the evidence its route
+ *   needs, or sends image prompts to a second party.
  * - `missing`: OUR gap (no verdict for this recipient yet).
  *
  * Callers that gate on this must treat both of the last two as "no"; see
@@ -672,8 +687,14 @@ function readConnectorAttestation(binding: TeeBinding | undefined): ConnectorAtt
       'zero-retention': posture.zero_retention === true,
       appraised: statusUpstreamAppraised(binding?.status),
     }
+    // A turn's image tool writes its prompt from what the model has read,
+    // connector content included, and the node sends that to its image API.
+    const images = posture.image_upstream_base_url
     for (const route of PASSTHROUGH_ROUTES) {
       if (!evidence[route.basis]) continue
+      // The card names one host, so images must go there too. An appraisal
+      // covers the enclave behind the text route only, never an image API.
+      if (images && (route.basis === 'appraised' || !passthroughHost(images, route.host))) continue
       const upstreamHost = passthroughHost(posture.upstream_base_url, route.host)
       if (upstreamHost) return { verdict: 'attested-passthrough', upstreamHost }
     }

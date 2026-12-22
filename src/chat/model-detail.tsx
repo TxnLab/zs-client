@@ -47,6 +47,7 @@ import { useProtocolFeeBps } from '../algorand/use-settlement-fee'
 import { payerDeployment } from '../operators/discovery.ts'
 import { idToNumber } from '../operators/selection-adapter.ts'
 import {
+  teeSealedToModelEnclaves,
   teeUpstreamAppraised,
   useTeeAttestation,
   useTeeAttestedForDisplay,
@@ -1072,19 +1073,21 @@ export type OperatorRetentionChip =
  *
  *  **`upstreamAppraised` gates the other tier that claims a check.**
  *  `upstream_attested` renders only when it and `teeAttested` both hold, and
- *  as the unstated chip otherwise (SPEC § 3c). */
+ *  as the unstated chip otherwise (SPEC § 3c). `sealedToModelEnclaves` then
+ *  picks that tier's wording, and changes no other tier. */
 export function deriveOperatorRetentionChip(
   retention: string | undefined,
   isOk: boolean,
   teeAttested: boolean,
   upstreamAppraised: boolean,
+  sealedToModelEnclaves = false,
 ): OperatorRetentionChip {
   if (!isOk) return null
   const tier = effectiveRetentionTier(retention, teeAttested, upstreamAppraised)
   // Reading copy off the EFFECTIVE tier, never off `retention`. Deriving the
   // two from different values is how the badge would come to show
   // `no_upstream`'s word beside `tee_attested`'s sentence.
-  const copy = tier ? retentionCopy(tier) : null
+  const copy = tier ? retentionCopy(tier, sealedToModelEnclaves) : null
   return tier && copy ? { kind: 'tier', tier, copy } : { kind: 'unstated' }
 }
 
@@ -1192,6 +1195,7 @@ function OperatorRetentionBadge({
     isOk,
     teeAttested,
     teeUpstreamAppraised(nodeRef, binding),
+    teeSealedToModelEnclaves(nodeRef, binding),
   )
   if (!chip) return null
   if (chip.kind === 'unstated') return <OperatorRetentionUnstatedChip nodeSide={nodeSide} />

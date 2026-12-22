@@ -191,6 +191,20 @@ describe('retention tiers', () => {
       'the provider checks under its own rules and the node does not',
     )
     expect(upstream.label.toLowerCase()).not.toContain('not retained')
+    // Sealed to the model's enclave, no party is left unchecked, so that
+    // sentence goes. The prompt still leaves the node, and the label still
+    // claims the check rather than the outcome.
+    const sealed = retentionCopy('upstream_attested', true)!
+    expect(sealed.label).toBe('Model enclave checked')
+    expect(sealed.detail).toMatch(/^Your prompt leaves the node encrypted to the enclave that runs/)
+    expect(sealed.detail).toContain('cannot read it')
+    expect(sealed.detail).not.toContain('the node does not')
+    for (const overclaim of ['guaranteed', 'proven', 'not retained', 'anywhere']) {
+      expect(`${sealed.label} ${sealed.word} ${sealed.detail}`.toLowerCase()).not.toContain(
+        overclaim,
+      )
+    }
+    expect([sealed.mechanismBacked, sealed.staysLocal]).toEqual([true, false])
     // And the two rungs backed by nothing checkable must not borrow the
     // vocabulary of the ones a mechanism does check.
     for (const t of ['no_upstream', 'operator_declared'] as const) {
@@ -204,6 +218,13 @@ describe('retention tiers', () => {
     expect(retentionCopy('operator_declared')!.detail.toLowerCase()).toContain(
       'nothing here verifies',
     )
+  })
+
+  it('changes only upstream_attested when the node sealed to the model enclave', () => {
+    for (const t of RETENTION_TIERS.filter((x) => x !== 'upstream_attested')) {
+      expect(retentionCopy(t, true), t).toBe(retentionCopy(t))
+    }
+    expect(retentionCopy('invented_tier', true)).toBeNull()
   })
 
   // A guard, not an assertion about today's data. `mechanismBacked` is currently
