@@ -28,6 +28,9 @@ jobs:
       - uses: ./.github/actions/setup-node-pnpm
       - run: scripts/check.sh
       - run: pnpm build
+      # `vite build` exits 0 when the prerender fails, which means the built
+      # server is broken. See scripts/check-prerender.mjs.
+      - run: pnpm verify:prerender
       # Fail the build if the baked commit SHA / compat fingerprint didn't
       # inline into the bundle — a silently-disabled version-check is worse
       # than a loud build failure. See scripts/check-baked-version.mjs.

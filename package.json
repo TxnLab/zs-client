@@ -13,6 +13,7 @@
     "build": "vite build",
     "build:static": "tsx scripts/build-static.ts",
     "verify:build": "node scripts/check-baked-version.mjs",
+    "verify:prerender": "node scripts/check-prerender.mjs",
     "verify:dce": "node scripts/check-dev-closeout-dce.mjs",
     "verify:connectors-dce": "node scripts/check-connectors-dce.mjs",
     "verify:connect-dce": "node scripts/check-connect-dce.mjs",
