@@ -27,6 +27,7 @@ import {
   solanaRpc,
 } from '@txnlab/zerosignal'
 import type { Verifier } from '@txnlab/zerosignal/tee'
+import { algorandDeploymentId } from '@txnlab/zs-proto/ticket'
 
 import { type Network, resolveAlgodConfig, zsNetwork } from '../algorand/algod.ts'
 import {
@@ -84,11 +85,17 @@ export interface DiscoverySource {
   subscribe(fn: (snap: RegistrySnapshot) => void): () => void
 }
 
+/** Bounds the one chain read behind payerDeployment, which a panel waits on. */
+const DEPLOYMENT_READ_TIMEOUT_MS = 10_000
+
 interface Built {
   key: string
   deployment: string
   registry: DiscoveryRegistry
   source: ChainOperatorSource
+  readDeploymentId: () => Promise<Uint8Array>
+  /** The read in flight or done; cleared when it fails, so the next call retries. */
+  deploymentId?: Promise<Uint8Array>
 }
 
 const INITIAL: DiscoveryState = Object.freeze({
@@ -193,6 +200,7 @@ function chainOf(
   deployment: ReturnType<typeof resolveNetwork>
   chain:
     { algod: ReturnType<typeof retryingAlgod>; escrowAppId: bigint } | { chain: SolanaChainReader }
+  readDeploymentId: () => Promise<Uint8Array>
 } {
   if (i.solana !== undefined) {
     // Its own client, not solanaReader's: this one logs to the registry's logger.
@@ -202,16 +210,27 @@ function chainOf(
       programId: cfg.network.program,
       logger,
     })
-    return { deployment: cfg.network, chain: { chain: reader } }
+    return {
+      deployment: cfg.network,
+      chain: { chain: reader },
+      readDeploymentId: () =>
+        reader.readDeployment(AbortSignal.timeout(DEPLOYMENT_READ_TIMEOUT_MS)),
+    }
   }
   // The Network zs-client.ts hands the Client, so the catalog is saved under
   // the deployment the Client's journal is, and read from the app it pays.
   const deployment = resolveNetwork(zsNetwork(i, i.appId))
+  const { escrowAppId } = deployment
+  const algod = retryingAlgod({ endpoint: i.endpoint, token: i.token, logger })
   return {
     deployment,
-    chain: {
-      algod: retryingAlgod({ endpoint: i.endpoint, token: i.token, logger }),
-      escrowAppId: deployment.escrowAppId,
+    chain: { algod, escrowAppId },
+    readDeploymentId: async () => {
+      const { genesisHash } = await algod.getTransactionParams().do(undefined, {
+        signal: AbortSignal.timeout(DEPLOYMENT_READ_TIMEOUT_MS),
+      })
+      if (genesisHash === undefined) throw new Error('algod returned no genesis hash')
+      return algorandDeploymentId(genesisHash, escrowAppId)
     },
   }
 }
@@ -219,7 +238,7 @@ function chainOf(
 function build(i: Inputs, key: string): Built {
   const logger = zsLogger()
   const stores = zsRoutingStores()
-  const { deployment, chain } = chainOf(i, logger)
+  const { deployment, chain, readDeploymentId } = chainOf(i, logger)
   const source = new ChainOperatorSource({
     ...chain,
     // Privacy on, a probe goes through a relay or not at all, so shopping
@@ -250,7 +269,7 @@ function build(i: Inputs, key: string): Built {
     discovery: DISCOVERY_SETTINGS,
     logger,
   })
-  return { key, deployment: deployment.key, registry, source }
+  return { key, deployment: deployment.key, registry, source, readDeploymentId }
 }
 
 function track(b: Built, keepSnapshot: boolean): void {
@@ -298,6 +317,25 @@ export function tabDiscovery(): DiscoveryRegistry {
   if (prev !== undefined) void prev.registry.stop()
   track(built, prev?.deployment === built.deployment)
   return built.registry
+}
+
+/**
+ * The deployment id a node's signatures must name, for a details fetch made
+ * outside the registry. The source reads its own and doesn't expose it.
+ * Undefined with no registry running, and the SDK sends no details request
+ * without one. Rejects when the chain read fails, so a caller that caches can
+ * tell a failure from an answer; the next call reads again.
+ */
+export async function payerDeployment(): Promise<Uint8Array | undefined> {
+  const b = built
+  if (b === undefined) return undefined
+  const read = (b.deploymentId ??= b.readDeploymentId())
+  try {
+    return await read
+  } catch (err) {
+    if (b.deploymentId === read) b.deploymentId = undefined
+    throw err
+  }
 }
 
 /** The state the catalog renders. Stable between changes. */

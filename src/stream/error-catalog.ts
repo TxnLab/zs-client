@@ -154,6 +154,15 @@ export const SERVER_ERROR_CATALOG: Record<string, CatalogEntry> = {
     kind: 'user',
     copy: 'Your payment ticket expired or was already used. Please try again.',
   },
+  // The node had already taken this request, so something resent it after the
+  // app did. Seen only on a direct turn: through a relay the SDK ends it as
+  // unverified_response.
+  ticket_used: {
+    kind: 'user',
+    copy:
+      'Your message reached the operator twice, and the first reply was lost. ' +
+      'You may be charged for it. Please try sending the message again.',
+  },
   // Legacy: a stale ALGO/USD oracle used to make reserve fail with
   // `402 oracle_unavailable`. As of the per-request minimum-charge change
   // (proto SPEC §3a "Minimum charge") oracle outage is non-fatal — the node
@@ -375,6 +384,15 @@ export const SERVER_ERROR_CATALOG: Record<string, CatalogEntry> = {
   operator_inconsistent_response: {
     kind: 'user',
     copy: "The operator's response didn't pass consistency checks. Please try again — a different operator may handle it.",
+  },
+  // A relay brought back something the node neither sealed nor signed, after the
+  // turn was paid. The operator may have served it, so the copy blames neither
+  // it nor the message.
+  unverified_response: {
+    kind: 'user',
+    copy:
+      "The reply came back through a relay and couldn't be verified, so it isn't shown. " +
+      'You may be charged for it. Please try sending the message again.',
   },
   // Tool-opt-in validator (handlers.go) rejected a request asking for a
   // builtin tool the operator doesn't recognise. Same UX shape as the

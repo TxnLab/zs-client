@@ -1254,7 +1254,12 @@ describe('conversation listener', () => {
         ),
       ),
     ).toBe('timed-out')
-    for (const code of ['upstream_unreachable', 'read_upstream', 'stream_interrupted']) {
+    for (const code of [
+      'upstream_unreachable',
+      'read_upstream',
+      'stream_interrupted',
+      'unverified_response',
+    ]) {
       expect(mapErrorToReason(sdkErr('interrupted', code))).toBe('transport-broken')
     }
     // A node's paid refusal is interrupted too, but the node answered.
@@ -1381,6 +1386,18 @@ describe('conversation listener', () => {
       expect(store.getState().conversation.error).toMatchObject({
         ...SERVER_ERROR_CATALOG.provider_error,
         code: 'provider_error',
+      })
+    })
+
+    it('leaves a reply a relay could not show to be the node’s with its own copy', async () => {
+      const code = 'unverified_response'
+      const store = await failWhileHidden(
+        fromZsError(new ZsError({ kind: 'interrupted', code, message: 'raw' })),
+      )
+      expect(assistant(store)?.terminalReason).toBe('transport-broken')
+      expect(store.getState().conversation.error).toMatchObject({
+        ...SERVER_ERROR_CATALOG[code],
+        code,
       })
     })
 

@@ -5,7 +5,7 @@
 //
 // Wire shape: zs-proto's `parseOperatorDetails` reads the response; this module
 // projects the fields the detail panel uses.
-import { fetchDetails, type ModelPricing } from '@txnlab/zerosignal'
+import { type DetailsTarget, fetchDetails, type ModelPricing } from '@txnlab/zerosignal'
 import { modelInfoOffersImageTools } from '@txnlab/zerosignal/catalog'
 import type { OperatorDetails, OperatorDetailsModel } from '@txnlab/zs-proto/inject'
 import { type RelayHop } from '../operators/relay-router.ts'
@@ -498,9 +498,11 @@ export function modelDeepDetailsQueryKey(nodeBaseUrl: string, modelId: string, e
 
 // Per node, so it never touches the shared lean cache. Fail-open to null. It
 // records nothing in the routing stores: a drill-in is one user's click, not a
-// probe cycle.
+// probe cycle. An answer `target` didn't sign for this request is a miss too, so
+// a relay can't put a weights claim in the panel under the node's name.
 export async function fetchModelDeepDetails(
   nodeBaseUrl: string,
+  target: DetailsTarget,
   modelId: string,
   expand: string[],
   baseFetch: typeof fetch = globalThis.fetch.bind(globalThis),
@@ -509,6 +511,7 @@ export async function fetchModelDeepDetails(
   try {
     const details = await fetchDetails({
       baseUrl: nodeBaseUrl,
+      target,
       hop: hop ?? null,
       model: modelId,
       expand,

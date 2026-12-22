@@ -254,6 +254,9 @@ const SDK_LINK_BREAKS: ReadonlySet<string> = new Set([
   'upstream_unreachable',
   'read_upstream',
   'stream_interrupted',
+  // The relay brought back nothing that shows it came from the node, so the
+  // model may have answered fine: the link failed, not the model.
+  'unverified_response',
 ])
 
 // A frame that fails to open ends an SDK turn as stream_interrupted, as in Go,
@@ -276,7 +279,8 @@ export function mapErrorToReason(err: unknown): TerminalReason {
 // background is the phone closing a suspended browser's connection, and gets
 // copy that says so; an idle timeout counts, since timers a suspended page
 // held fire on its return. Any other failure, including a node's refusal that
-// happened to land then, keeps its own copy.
+// happened to land then, keeps its own copy. So does an unverified reply: a
+// suspended page doesn't change what a relay sends.
 export function failurePayload(
   err: unknown,
   reason: TerminalReason,
@@ -284,6 +288,7 @@ export function failurePayload(
 ): ErrorPayload {
   if (
     (reason === 'transport-broken' || reason === 'timed-out') &&
+    extractErrorCode(err) !== 'unverified_response' &&
     brokeInBackground(turnStartedAt)
   ) {
     return backgroundInterruptionPayload()

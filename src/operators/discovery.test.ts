@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { NodeRef, RegistrySnapshot } from '@txnlab/zerosignal'
+import { algorandDeploymentId } from '@txnlab/zs-proto/ticket'
 
 // Lightweight stand-ins for the SDK's source and registry: they record what
 // discovery built them with and let a test drive boot and publication.
@@ -81,6 +82,7 @@ const {
   __setDiscoveryForTests,
   discoveryRegistry,
   discoveryState,
+  payerDeployment,
   subscribeDiscovery,
 } = await import('./discovery.ts')
 const { PRIVACY_CHANGE_EVENT, setPrivacyEnabled } = await import('./privacy-config.ts')
@@ -209,6 +211,54 @@ describe('building', () => {
     vi.stubEnv('VITE_ZS_ALLOW_LOCALHOST', '')
     start()
     expect(sources()[0].opts).not.toHaveProperty('fetch')
+  })
+})
+
+describe('payerDeployment', () => {
+  const genesisHash = new Uint8Array(32).fill(3)
+  const algodOf = (s: Source) =>
+    s.opts.algod as { getTransactionParams: () => { do: () => Promise<unknown> } }
+
+  it('is unknown until discovery runs, and starts nothing itself', async () => {
+    expect(await payerDeployment()).toBeUndefined()
+    expect(registries()).toHaveLength(0)
+  })
+
+  it('derives the id from the genesis hash and the app it reads, once', async () => {
+    const { source } = start()
+    const read = vi.fn(async () => ({ genesisHash }))
+    vi.spyOn(algodOf(source), 'getTransactionParams').mockReturnValue({ do: read })
+    const want = algorandDeploymentId(genesisHash, 1234n)
+    expect(await Promise.all([payerDeployment(), payerDeployment()])).toEqual([want, want])
+    expect(await payerDeployment()).toEqual(want)
+    expect(read).toHaveBeenCalledTimes(1)
+  })
+
+  it('rejects when the read fails, and reads again on the next call', async () => {
+    const { source } = start()
+    const read = vi
+      .fn<() => Promise<unknown>>()
+      .mockRejectedValueOnce(new Error('algod down'))
+      .mockResolvedValue({ genesisHash })
+    vi.spyOn(algodOf(source), 'getTransactionParams').mockReturnValue({ do: read })
+    await expect(payerDeployment()).rejects.toThrow('algod down')
+    expect(await payerDeployment()).toEqual(algorandDeploymentId(genesisHash, 1234n))
+  })
+
+  // A node signs for one deployment, so an id kept across a switch would
+  // refuse every node on the network switched to.
+  it('reads the new deployment after a rebuild, on either rail', async () => {
+    vi.stubEnv('VITE_ZS_SOLANA', '1')
+    const { source } = start()
+    vi.spyOn(algodOf(source), 'getTransactionParams').mockReturnValue({
+      do: async () => ({ genesisHash }),
+    })
+    expect(await payerDeployment()).toEqual(algorandDeploymentId(genesisHash, 1234n))
+    setRail('solana', null)
+    const id = new Uint8Array(32).fill(4)
+    const reader = last(sources()).opts.chain as InstanceType<typeof SolanaChainReader>
+    vi.spyOn(reader, 'readDeployment').mockResolvedValue(id)
+    expect(await payerDeployment()).toBe(id)
   })
 })
 

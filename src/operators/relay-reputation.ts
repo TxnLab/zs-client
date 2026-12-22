@@ -11,7 +11,6 @@
  */
 
 import type { NodeRef } from '@txnlab/zerosignal'
-import type { EphemeralStalenessSink } from '@txnlab/zerosignal/catalog'
 import {
   type RelayAction,
   type RelayHop,
@@ -88,12 +87,6 @@ export function recordRelayForwardTimeout(
 /** Records what a relayed forward earned its relay; see `relayHopAction`. */
 export function recordRelayHop(hop: RelayHop, action: RelayAction): void {
   recordRelayHopAction(stores.current(), hop, action)
-}
-
-/** Where a verified ephemeral block's staleness lands; see `recordEphemeralStaleness`. */
-export const ephemeralStalenessSink: EphemeralStalenessSink = {
-  recordRelayStaleEphemeral: (relay) => stores.current().recordRelayStaleEphemeral(relay),
-  recordRelayFreshEphemeral: (relay) => stores.current().recordRelayFreshEphemeral(relay),
 }
 
 /** See `RelayReputationStore.relayDownranked` — it ages evidence, so it is not a pure read. */
