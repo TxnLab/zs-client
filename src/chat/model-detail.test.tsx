@@ -10,6 +10,10 @@ vi.mock('../stream/operator-details', async () => {
   )
   return { ...actual, fetchModelDeepDetails: vi.fn() }
 })
+vi.mock('../operators/discovery.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../operators/discovery.ts')>()),
+  payerDeployment: vi.fn(),
+}))
 
 import {
   deriveCapabilityChips,
@@ -26,6 +30,7 @@ import {
   weightsTrustLabel,
 } from './model-detail'
 import { AlertTriangle, CircleDashed, Cpu, EyeOff, HardDrive } from 'lucide-react'
+import { payerDeployment } from '../operators/discovery.ts'
 import type { TeeAttestationState } from '../operators/tee-attestation'
 import { teeVerdict } from '../test/tee-verdict'
 import { RETENTION_TIERS, retentionCopy } from '../operators/retention.ts'
@@ -619,6 +624,70 @@ describe('useDeepWeightsDigest', () => {
     // Settled, so neither is still in flight — this is what lets the summary
     // tell "checking provenance" apart from "this node reported none".
     expect(result.current.get('1')?.pending).toBe(false)
+  })
+
+  // What the answer's signature is checked against: a wrong id or key here
+  // empties the panel for every honest node.
+  it('names the serving node, its on-chain key and the payer’s deployment', async () => {
+    const deployment = new Uint8Array(32).fill(5)
+    vi.mocked(payerDeployment).mockResolvedValue(deployment)
+    fetchModelDeepDetails.mockResolvedValue(null)
+    const operator = {
+      ...makeOperator(3n, 'http://op3.example'),
+      nodeId: 2n,
+      signingPubKey: new Uint8Array(32).fill(6),
+    }
+    const row = makeRow([
+      {
+        operator,
+        modelId: 'gemma',
+        modelIds: ['gemma'],
+        modelInfo: info({}),
+        reachability: 'ok',
+      },
+    ])
+
+    renderHook(() => useDeepWeightsDigest(row), { wrapper: Wrapper })
+
+    await waitFor(() => expect(fetchModelDeepDetails).toHaveBeenCalledTimes(1))
+    expect(fetchModelDeepDetails.mock.calls[0]?.[1]).toEqual({
+      op: 3,
+      node: 2,
+      signingKey: operator.signingPubKey,
+      deployment,
+    })
+  })
+
+  // The answer is kept for ten minutes, so a failed read cached as one would
+  // blank the panel that long.
+  it('does not keep a failed deployment read as the node’s answer', async () => {
+    vi.mocked(payerDeployment)
+      .mockRejectedValueOnce(new Error('algod down'))
+      .mockResolvedValue(new Uint8Array(32).fill(5))
+    fetchModelDeepDetails.mockResolvedValue(info({ weightsDigestTrust: 'node_supervised' }))
+    const row = makeRow([
+      {
+        operator: makeOperator(4n, 'http://op4.example'),
+        modelId: 'gemma',
+        modelIds: ['gemma'],
+        modelInfo: info({}),
+        reachability: 'ok',
+      },
+    ])
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    )
+
+    const first = renderHook(() => useDeepWeightsDigest(row), { wrapper })
+    await waitFor(() => expect(first.result.current.get('4')?.pending).toBe(false))
+    expect(first.result.current.get('4')?.info).toBeNull()
+    first.unmount()
+
+    const second = renderHook(() => useDeepWeightsDigest(row), { wrapper })
+    await waitFor(() =>
+      expect(second.result.current.get('4')?.info?.weightsDigestTrust).toBe('node_supervised'),
+    )
   })
 
   it('never fetches for a non-"ok" serving operator (failing/incompatible/no-relay/probing)', async () => {

@@ -243,6 +243,22 @@ describe('toErrorPayload', () => {
     })
   })
 
+  // Both end a paid turn whose reply is gone, so the copy must not read as free.
+  // Only the first came through a relay: the SDK never passes ticket_used on
+  // from a relayed turn.
+  it.each([
+    ['unverified_response', true],
+    ['ticket_used', false],
+  ])('%s says the lost reply may be charged', (code, relayed) => {
+    const err = fromZsError(new ZsError({ kind: 'interrupted', code, message: 'raw text' }))
+    const payload = toErrorPayload(err)
+    expect(payload).toMatchObject({ kind: 'user', code })
+    expect(payload.copy).toMatch(/may be charged/)
+    expect(/relay/.test(payload.copy)).toBe(relayed)
+    expect(payload.copy).not.toMatch(/raw text/)
+    expect(categorizeError(payload)).toBe('turn')
+  })
+
   it('maps unsupported_model to the user catalog entry', () => {
     const err = new ZsServerError({
       code: 'unsupported_model',

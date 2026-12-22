@@ -431,7 +431,7 @@ function reportContext(
 
 /**
  * The bundle's `app_models` and `nonce`, which the aux binding hashes along
- * with the posture (printed by reportPosture). The tags aux_binding_mismatch,
+ * with the posture and the upstream block (printed by reportPosture). The tags aux_binding_mismatch,
  * happ_preimage_missing and happ_preimage_invalid do not say which entry is
  * wrong, so an operator compares this list against `/v1/zs/details`. Printed
  * on a pass too, since it is then the signed catalog.
@@ -635,11 +635,13 @@ function reportBundleInputs(bundle: TEEEvidenceBundle): void {
 
 /**
  * The bundle's posture and upstream_attestation, printed on a refusal too:
- * posture_upstream_unverifiable is decided by exactly these two, and the
- * second is not in the signed binding, so an operator needs to see both.
+ * posture_upstream_unverifiable is decided by exactly these two, and a change
+ * to either is an aux_binding_mismatch, so an operator needs to see both.
  */
 function reportPosture(bundle: TEEEvidenceBundle): void {
-  section('posture — signed into the aux binding; covered only if the verdict above verifies')
+  section(
+    'posture and upstream — signed into the aux binding; covered only if the verdict above verifies',
+  )
   const p: unknown = bundle.posture
   if (p === undefined || p === null) {
     row('(none)', 'the node makes no claim about where plaintext comes to rest')
@@ -652,6 +654,7 @@ function reportPosture(bundle: TEEEvidenceBundle): void {
       'upstream_base_url',
       'zero_retention',
       'upstream_attested',
+      'image_upstream_base_url',
     ]) {
       row(key, r[key] === undefined ? '(absent)' : JSON.stringify(r[key]))
     }
@@ -661,7 +664,7 @@ function reportPosture(bundle: TEEEvidenceBundle): void {
     'upstream_attestation',
     ua === undefined || ua === null
       ? 'absent — a non-xAI named upstream is refused without it'
-      : `${upstreamAttested(ua) ? 'present (aci/1)' : 'present but not aci/1 — does not count'}; not in the signed binding`,
+      : `${upstreamAttested(ua) ? 'present' : 'present, but its protocol is not recognized and does not count'}: ${JSON.stringify(ua)}`,
   )
 }
 

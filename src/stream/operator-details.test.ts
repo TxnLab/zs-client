@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { fetchSignedDeepDetails } from '../test/signed-details.ts'
 import {
-  fetchModelDeepDetails,
   type ModelInfo,
   modelIdentityKey,
   modelImagePricing,
@@ -18,7 +18,7 @@ const NODE_BASE_URL = 'http://localhost/api/zs'
 // so the wire → ModelInfo reading is pinned through it. The fixtures list
 // several models so one body serves every lookup in a test.
 const modelOf = (id: string, fetchMock: typeof fetch) =>
-  fetchModelDeepDetails(NODE_BASE_URL, id, [], fetchMock, null)
+  fetchSignedDeepDetails(NODE_BASE_URL, id, [], fetchMock)
 
 describe('fetchModelDeepDetails: reading one model', () => {
   let warnSpy: ReturnType<typeof vi.spyOn>

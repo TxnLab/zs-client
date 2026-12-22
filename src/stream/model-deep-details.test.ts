@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import type { DetailsTarget } from '@txnlab/zerosignal'
+import { SIGNED_NODE, fetchSignedDeepDetails, signedFetch } from '../test/signed-details.ts'
 import {
   DETAILS_EXPAND_COORDINATES,
   DETAILS_EXPAND_DIGEST,
@@ -29,12 +31,11 @@ describe('fetchModelDeepDetails (deep-fetch primitive)', () => {
       )
     }) as unknown as typeof fetch
 
-    const info = await fetchModelDeepDetails(
+    const info = await fetchSignedDeepDetails(
       NODE,
       'm1',
       [DETAILS_EXPAND_COORDINATES, DETAILS_EXPAND_DIGEST],
       fetchMock,
-      null,
     )
 
     const url = new URL(captured)
@@ -58,12 +59,11 @@ describe('fetchModelDeepDetails (deep-fetch primitive)', () => {
       )
     }) as unknown as typeof fetch
 
-    const info = await fetchModelDeepDetails(
+    const info = await fetchSignedDeepDetails(
       NODE,
       'Qwen/Qwen2.5-7B',
       [DETAILS_EXPAND_DIGEST],
       fetchMock,
-      null,
     )
     expect(new URL(captured).searchParams.get('model')).toBe('Qwen/Qwen2.5-7B')
     expect(info).not.toBeNull()
@@ -73,24 +73,20 @@ describe('fetchModelDeepDetails (deep-fetch primitive)', () => {
     const fetchMock = (async () =>
       jsonResponse(modelsBody({ id: 'other' }))) as unknown as typeof fetch
     expect(
-      await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_COORDINATES], fetchMock, null),
+      await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_COORDINATES], fetchMock),
     ).toBeNull()
   })
 
   it('fails open to null on non-ok status', async () => {
     const fetchMock = (async () => new Response('nope', { status: 503 })) as unknown as typeof fetch
-    expect(
-      await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null),
-    ).toBeNull()
+    expect(await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)).toBeNull()
   })
 
   it('fails open to null on a transport throw', async () => {
     const fetchMock = (async () => {
       throw new Error('offline')
     }) as unknown as typeof fetch
-    expect(
-      await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null),
-    ).toBeNull()
+    expect(await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)).toBeNull()
   })
 
   it('fails open to null on a malformed body', async () => {
@@ -100,8 +96,54 @@ describe('fetchModelDeepDetails (deep-fetch primitive)', () => {
         headers: { 'content-type': 'application/json' },
       })) as unknown as typeof fetch
     expect(
-      await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null),
+      await fetchModelDeepDetails(
+        NODE,
+        SIGNED_NODE,
+        'm1',
+        [DETAILS_EXPAND_DIGEST],
+        fetchMock,
+        null,
+      ),
     ).toBeNull()
+  })
+
+  // The panel states a node's weights as that node's own claim, so an answer
+  // the node didn't sign must read as no answer.
+  it.each<[string, DetailsTarget, (inner: typeof fetch) => typeof fetch]>([
+    ['nobody signed', SIGNED_NODE, (inner) => inner],
+    ['another key signed', { ...SIGNED_NODE, signingKey: new Uint8Array(32).fill(1) }, signedFetch],
+    ['another node signed', { ...SIGNED_NODE, node: 1 }, signedFetch],
+    [
+      'the node signed for another deployment',
+      { ...SIGNED_NODE, deployment: new Uint8Array(32).fill(8) },
+      signedFetch,
+    ],
+  ])('refuses an answer %s', async (_name, target, sign) => {
+    const inner = vi.fn(async () => jsonResponse(modelsBody({ id: 'm1' })))
+    const info = await fetchModelDeepDetails(
+      NODE,
+      target,
+      'm1',
+      [DETAILS_EXPAND_DIGEST],
+      sign(inner as unknown as typeof fetch),
+      null,
+    )
+    expect(inner).toHaveBeenCalledTimes(1)
+    expect(info).toBeNull()
+  })
+
+  it('sends nothing while the deployment is unknown', async () => {
+    const inner = vi.fn(async () => jsonResponse(modelsBody({ id: 'm1' })))
+    const info = await fetchModelDeepDetails(
+      NODE,
+      { ...SIGNED_NODE, deployment: undefined },
+      'm1',
+      [DETAILS_EXPAND_DIGEST],
+      signedFetch(inner as unknown as typeof fetch),
+      null,
+    )
+    expect(info).toBeNull()
+    expect(inner).not.toHaveBeenCalled()
   })
 })
 
@@ -121,7 +163,7 @@ describe('deep details weights-integrity', () => {
           weights_unverifiable: false,
         }),
       )) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)
     expect(info?.weightsDigest).toBe(digest)
     expect(info?.weightsUnverifiable).toBe(false)
     expect(info?.weightsUnverifiableReason).toBeUndefined()
@@ -138,7 +180,7 @@ describe('deep details weights-integrity', () => {
           weights_unverifiable_reason: 'no_local_weights',
         }),
       )) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)
     expect(info?.weightsUnverifiable).toBe(true)
     expect(info?.weightsUnverifiableReason).toBe('no_local_weights')
     expect(info?.weightsDigest).toBeUndefined()
@@ -154,7 +196,7 @@ describe('deep details weights-integrity', () => {
           weights_unverifiable: 'yes',
         }),
       )) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)
     expect(info?.weightsDigest).toBeUndefined()
     expect(info?.weightsUnverifiable).toBeUndefined()
   })
@@ -170,7 +212,7 @@ describe('deep details weights-integrity', () => {
           weights_digest_trust: 'node_supervised',
         }),
       )) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)
     expect(info?.weightsDigest).toBe(digest)
     expect(info?.weightsDigestTrust).toBe('node_supervised')
   })
@@ -186,7 +228,7 @@ describe('deep details weights-integrity', () => {
           weights_digest_trust: '',
         }),
       )) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)
     expect(info?.weightsDigestTrust).toBeUndefined()
   })
 
@@ -207,7 +249,7 @@ describe('deep details weights-integrity', () => {
           weights_declaration_conflict: true,
         }),
       )) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)
     expect(info?.weightsDigestTrust).toBe('runtime_attested')
     expect(info?.weightsRegistryMatch).toBe('mismatch')
     expect(info?.weightsDeclarationConflict).toBe(true)
@@ -224,7 +266,7 @@ describe('deep details weights-integrity', () => {
           weights_registry_match: '',
         }),
       )) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, null)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock)
     expect(info?.weightsRegistryMatch).toBeUndefined()
     expect(info?.weightsDeclarationConflict).toBeUndefined()
   })
@@ -248,9 +290,12 @@ describe('deep details weights-integrity', () => {
       relayProtoVersion: PROTO_VERSION,
     }
 
-    const info = await fetchModelDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, hop)
+    const info = await fetchSignedDeepDetails(NODE, 'm1', [DETAILS_EXPAND_DIGEST], fetchMock, hop)
     expect(info).not.toBeNull()
     expect(captured.startsWith(hop.baseUrl + RELAY_PATH)).toBe(true)
-    expect(headers.get(RELAY_PATH_HEADER)).toBe('/v1/zs/details?model=m1&expand=digest')
+    const inner = new URL(headers.get(RELAY_PATH_HEADER)!, 'https://node.example')
+    expect(inner.pathname).toBe('/v1/zs/details')
+    expect(inner.searchParams.get('model')).toBe('m1')
+    expect(inner.searchParams.get('expand')).toBe('digest')
   })
 })

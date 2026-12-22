@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import {
-  effectiveCoordinates,
-  familyKey,
-  fetchModelDeepDetails,
-  type ModelInfo,
-} from './operator-details.ts'
+import { fetchSignedDeepDetails } from '../test/signed-details.ts'
+import { effectiveCoordinates, familyKey, type ModelInfo } from './operator-details.ts'
 
 function jsonResponse(body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -106,7 +102,7 @@ describe('details coordinates (via fetchModelDeepDetails)', () => {
         ],
       })) as unknown as typeof fetch
 
-    const info = await fetchModelDeepDetails('http://node', 'm1', ['coordinates'], fetchMock, null)
+    const info = await fetchSignedDeepDetails('http://node', 'm1', ['coordinates'], fetchMock)
     expect(info?.coordinates).toEqual({
       family: 'google/gemma-4-26b',
       parameters: 26_000_000_000,
@@ -123,7 +119,7 @@ describe('details coordinates (via fetchModelDeepDetails)', () => {
           { id: 'm1', input_modalities: ['text'], coordinates: { parameters: -5, family: '' } },
         ],
       })) as unknown as typeof fetch
-    const info = await fetchModelDeepDetails('http://node', 'm1', ['coordinates'], fetchMock, null)
+    const info = await fetchSignedDeepDetails('http://node', 'm1', ['coordinates'], fetchMock)
     expect(info?.coordinates).toBeUndefined()
   })
 })

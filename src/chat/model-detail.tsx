@@ -44,6 +44,7 @@ import {
 } from '../stream/operator-details'
 import { OperatorNfdLabel } from '../operators/operator-nfd-label'
 import { useProtocolFeeBps } from '../algorand/use-settlement-fee'
+import { payerDeployment } from '../operators/discovery.ts'
 import { idToNumber } from '../operators/selection-adapter.ts'
 import {
   teeUpstreamAppraised,
@@ -815,15 +816,17 @@ export function useDeepWeightsDigest(row: UniqueModelRow): Map<string, DeepWeigh
   const queries = useQueries({
     queries: row.servingOperators.map((s) => ({
       queryKey: modelDeepDetailsQueryKey(s.operator.baseUrl, s.modelId, [DETAILS_EXPAND_DIGEST]),
-      queryFn: () => {
-        const decision = resolveRelayDecision({
-          operatorId: idToNumber(s.operator.id),
-          nodeId: idToNumber(s.operator.nodeId),
-        })
-        if (decision.mode === 'no-relay') return Promise.resolve(null)
+      queryFn: async () => {
+        const op = idToNumber(s.operator.id)
+        const node = idToNumber(s.operator.nodeId)
+        // Not caught: a null here would stay cached as this node's answer.
+        const deployment = await payerDeployment()
+        const decision = resolveRelayDecision({ operatorId: op, nodeId: node })
+        if (decision.mode === 'no-relay') return null
         const hop = decision.mode === 'relay' ? decision.hop : null
         return fetchModelDeepDetails(
           s.operator.baseUrl,
+          { op, node, signingKey: s.operator.signingPubKey, deployment },
           s.modelId,
           [DETAILS_EXPAND_DIGEST],
           undefined,
