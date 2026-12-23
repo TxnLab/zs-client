@@ -1,7 +1,7 @@
 {
-  "docsCommit": "7b92ae2a8c3c89954d5697d5762c4e0e4260cb3b",
-  "pageCount": 70,
-  "chunkCount": 931,
+  "docsCommit": "993ff7f0c94fbcb1bc4c68326d5dd4310c40b283",
+  "pageCount": 71,
+  "chunkCount": 941,
   "chunks": [
     {
       "page": "App accounts",
@@ -4258,6 +4258,66 @@
       "text": "* How-to guides — per-tool setup for every supported tool,\n  plus the GUI chat apps (SillyTavern, Open WebUI, LibreChat, Chatbox, Cherry\n  Studio).\n* Wallet & funding — keep the proxy funded.\n* Configuration — change the listen address, network, or\n  spend caps.\n* Proxy CLI reference — every `connect` flag and the rest of the\n  commands."
     },
     {
+      "page": "Running in Docker",
+      "heading": "Running in Docker",
+      "urlPath": "/using-the-proxy/running-in-docker",
+      "text": "Every release of the proxy is also published as a container image,\n`ghcr.io/txnlab/zs-proxy`, for `linux/amd64` and `linux/arm64`. Use it to run\nthe proxy beside an agent or app that already runs in Docker, or on a server\nyou'd rather not install onto. Each image is tagged with its release version\n(`vX.Y.Z`) and with `latest`, which follows the newest release.\n\nEverything the proxy keeps (your wallet, the spend tally, the record of open\nrequests, the operator list) lives in one Docker volume, mounted at `/data`."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Set the wallet passphrase",
+      "urlPath": "/using-the-proxy/running-in-docker#set-the-wallet-passphrase",
+      "text": "In the container the wallet lives in an encrypted file, not an OS keychain, and\nthe passphrase you choose here unlocks it every time the proxy starts. Set it in\nyour shell first; `read -s` keeps it out of your shell history:\n\nread -rs ZEROSIGNAL_KEYSTORE_PASSPHRASE && export ZEROSIGNAL_KEYSTORE_PASSPHRASE\n\nThe commands below pass it into the container with\n`-e ZEROSIGNAL_KEYSTORE_PASSPHRASE`, which copies the value from your shell\nwithout writing it on the command line. If the variable isn't set, nothing is\npassed, and the proxy can't open the wallet."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Import your wallet",
+      "urlPath": "/using-the-proxy/running-in-docker#import-your-wallet",
+      "text": "docker run --rm -it -v zs-data:/data -e ZEROSIGNAL_KEYSTORE_PASSPHRASE \\\n  ghcr.io/txnlab/zs-proxy wallet import\n\nPaste the 24-word phrase from **Settings → Recovery** in the chat app (see\nImport a recovery phrase).\n`wallet login` doesn't work in a container, because its last step needs a\nbrowser that can reach the container's own loopback address. To give the proxy\na wallet of its own instead, run `wallet new` in place of `wallet import`, then\nfund it as in Funding."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Start the proxy",
+      "urlPath": "/using-the-proxy/running-in-docker#start-the-proxy",
+      "text": "docker run -d --name zs-proxy --restart unless-stopped --stop-timeout 60 \\\n  -p 127.0.0.1:9376:9376 -v zs-data:/data \\\n  -e ZEROSIGNAL_KEYSTORE_PASSPHRASE -e PROXY_SPEND_DAILY_CAP_USDC=10 \\\n  ghcr.io/txnlab/zs-proxy\n\nThis serves `http://127.0.0.1:9376/v1` on your machine, and caps spending at 10\nUSDC a day (see Who can spend your balance).\n`docker logs -f zs-proxy` shows the proxy's log."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Connect your app",
+      "urlPath": "/using-the-proxy/running-in-docker#connect-your-app",
+      "text": "From your machine, use the usual settings:\n\n* **Base URL:** `http://localhost:9376/v1`\n* **API key:** anything non-empty. The proxy ignores it.\n\nFrom another container, put both on one Docker network and use the proxy's\ncontainer name:\n\ndocker network create zs\ndocker network connect zs zs-proxy\ndocker run --network zs … your-agent-image     # base URL http://zs-proxy:9376/v1\n\n`zs-proxy connect` edits the config files of tools installed on your machine,\nso it doesn't help here; set the base URL in the app."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Docker Compose",
+      "urlPath": "/using-the-proxy/running-in-docker#docker-compose",
+      "text": "The example compose file\nin the zs-proxy repository is the same setup. Add your agent as another service\nin that file and it reaches the proxy at `http://zs-proxy:9376/v1`:\n\nZEROSIGNAL_KEYSTORE_PASSPHRASE='…' docker compose run --rm zs-proxy wallet import\nZEROSIGNAL_KEYSTORE_PASSPHRASE='…' docker compose up -d\n\nCompose names the volume after the project (for example `myagent_zs-data`), so\na wallet imported with the plain `docker run` commands above isn't in it. Import\nit again under Compose, or declare `zs-data` as `external: true` to reuse the\nvolume from those commands."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Who can spend your balance",
+      "urlPath": "/using-the-proxy/running-in-docker#who-can-spend-your-balance",
+      "text": "The proxy accepts any API key, and it pays for every request from your wallet.\n**Anything that can reach its port can spend your balance.**\n\n* **Publish the port to `127.0.0.1` only**, as above. A port published without\n  the address (`-p 9376:9376`) is open to your whole network. On Linux that is\n  true even with ufw or firewalld running, because Docker writes its own\n  firewall rules.\n* **Every container on the proxy's Docker network can call it.** That's how an\n  agent beside it is meant to reach it, so put only containers you'd trust with\n  the wallet on that network.\n* **Set a daily cap.** The proxy's own default is no cap.\n  `PROXY_SPEND_DAILY_CAP_USDC` limits what it spends in a UTC day, whoever is\n  calling; `0` removes the cap. It overrides a `config.yaml` in the volume, so\n  change it in the `docker run` or compose settings. See\n  `spend` for the per-request cap."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Day to day",
+      "urlPath": "/using-the-proxy/running-in-docker#day-to-day",
+      "text": "Run any proxy command in a one-off container on the same volume:\n\ndocker run --rm -v zs-data:/data -e ZEROSIGNAL_KEYSTORE_PASSPHRASE \\\n  -e PROXY_SPEND_DAILY_CAP_USDC=10 ghcr.io/txnlab/zs-proxy status\n\n`status` reads the cap from its own environment, which is why the command passes\nit too. `tickets`, `wallet show`, and `fund` work the same way.\n\n* **One running proxy per volume.** The spend tally and the open-request\n  journal belong to one serving proxy. One-off commands like the one above are\n  fine beside it.\n* **Stopping:** `docker stop zs-proxy` lets requests in progress finish.\n  `--stop-timeout 60` gives a long streaming reply time to complete; Docker's\n  default of 10 seconds can cut one off.\n* **Upgrading:** pull the new image, then remove and re-create the container\n  with the same command. The wallet and history stay in the volume.\n\ndocker pull ghcr.io/txnlab/zs-proxy\n  docker rm -f zs-proxy\n  # then the docker run command from \"Start the proxy\"\n\nTo choose when you upgrade, use a release tag,\n  `ghcr.io/txnlab/zs-proxy:vX.Y.Z`, instead of `latest`. The\n  releases page lists them.\n* **Settings:** a `config.yaml` in the volume works as it does anywhere else\n  (see Configuration). The image sets the listen address to\n  `0.0.0.0:9376` with `PROXY_SERVER_LISTEN`, which overrides `server.listen`."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › Checking an image",
+      "urlPath": "/using-the-proxy/running-in-docker#checking-an-image",
+      "text": "Each image carries a signed record of the release tag, commit, and build that\nproduced it. To check one before you run it, with the\nGitHub CLI, putting the release you run in place of\n`vX.Y.Z` in both places:\n\ngh attestation verify oci://ghcr.io/txnlab/zs-proxy:vX.Y.Z \\\n  --repo TxnLab/zs-proxy --deny-self-hosted-runners \\\n  --signer-workflow TxnLab/zs-proxy/.github/workflows/release-docker.yml \\\n  --source-ref refs/tags/vX.Y.Z\n\nIt prints nothing and exits `0` when the image checks out. Write `TxnLab` with\nthat capitalization; the check is case-sensitive."
+    },
+    {
+      "page": "Running in Docker",
+      "heading": "Running in Docker › What's next",
+      "urlPath": "/using-the-proxy/running-in-docker#whats-next",
+      "text": "* Configuration: every setting, including spend caps.\n* Wallet & funding: funding, the prepaid ticket pool,\n  and other wallet options.\n* How-to guides: setting up specific apps."
+    },
+    {
       "page": "How-to guides",
       "heading": "How-to guides",
       "urlPath": "/using-the-proxy/guides",
@@ -4285,7 +4345,7 @@
       "page": "How-to guides",
       "heading": "How-to guides › Running the app in Docker",
       "urlPath": "/using-the-proxy/guides#running-the-app-in-docker",
-      "text": "Open WebUI and LibreChat run in a container by default. Inside a container,\n`localhost` is the container itself, so it can't reach `localhost:9376` on your\nmachine. Two things change:\n\n* **Point the app at `http://host.docker.internal:9376/v1`** instead of\n  `localhost`. On Linux, also add `--add-host=host.docker.internal:host-gateway`\n  to the container so that name resolves.\n* **Bind the proxy where the container can reach it.** By default the proxy\n  listens on loopback only (`127.0.0.1:9376`), which a container can't dial.\n  Set `server.listen` to `0.0.0.0:9376` (or `PROXY_SERVER_LISTEN=0.0.0.0:9376`)\n  so it accepts the connection.\n\nBinding beyond `127.0.0.1` exposes the proxy to other machines. The proxy is\n**single-user**: anyone who can reach it spends **your** balance, with no key\nrequired. Only do this on a machine you trust and behind a firewall, and set a\nspend cap as a backstop."
+      "text": "Open WebUI and LibreChat run in a container by default. Inside a container,\n`localhost` is the container itself, so it can't reach `localhost:9376` on your\nmachine. Two things change:\n\n* **Point the app at `http://host.docker.internal:9376/v1`** instead of\n  `localhost`. On Linux, also add `--add-host=host.docker.internal:host-gateway`\n  to the container so that name resolves.\n* **Bind the proxy where the container can reach it.** By default the proxy\n  listens on loopback only (`127.0.0.1:9376`), which a container can't dial.\n  Set `server.listen` to `0.0.0.0:9376` (or `PROXY_SERVER_LISTEN=0.0.0.0:9376`)\n  so it accepts the connection.\n\nBinding beyond `127.0.0.1` exposes the proxy to other machines. The proxy is\n**single-user**: anyone who can reach it spends **your** balance, with no key\nrequired. Only do this on a machine you trust and behind a firewall, and set a\nspend cap as a backstop.\n\nYou can also run the proxy itself in a container on the same Docker network as\nthe app, and skip both changes: see Running in Docker."
     },
     {
       "page": "How-to guides",
@@ -5047,7 +5107,7 @@
       "page": "Running as a service",
       "heading": "Running as a service › What's next",
       "urlPath": "/using-the-proxy/running-as-a-service#whats-next",
-      "text": "* Configuration — every config key, including the\n  network and spend-cap settings you'd typically pin at install time.\n* Proxy CLI reference — the full command and flag list."
+      "text": "* Configuration — every config key, including the\n  network and spend-cap settings you'd typically pin at install time.\n* Proxy CLI reference — the full command and flag list.\n* Running in Docker — run the proxy as a container instead."
     },
     {
       "page": "Wallet & funding",
