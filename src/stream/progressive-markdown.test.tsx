@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import {
@@ -239,6 +241,21 @@ describe('<ProgressiveMarkdown>', () => {
     expect(katex).not.toBeNull()
     // The raw `$...$` markers should not appear in the rendered text.
     expect(container.textContent).not.toContain('$E = mc^2$')
+  })
+
+  // The stylesheet comes from our own KaTeX and the markup from rehype-katex's.
+  // KaTeX renames its classes between minors, and a mismatch lays maths out
+  // wrong without an error: here, an exponent at full size.
+  it('renders maths the KaTeX stylesheet has rules for', () => {
+    const css = readFileSync(
+      createRequire(import.meta.url).resolve('katex/dist/katex.min.css'),
+      'utf8',
+    )
+    const sizeRules = [...css.matchAll(/([^{}]+)\{font-size:/g)].map((m) => m[1])
+    const { container } = render(<ProgressiveMarkdown text={'$x^2$\n\nafter'} />)
+    const exponent = container.querySelector('.katex-html .msupsub [class*="size3"]')
+    expect(exponent?.textContent).toBe('2')
+    expect(sizeRules.some((selector) => exponent!.matches(selector))).toBe(true)
   })
 
   it('leaves currency `$<digit>` amounts as literal text (escaped by preprocessor)', () => {
