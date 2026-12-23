@@ -74,7 +74,7 @@ export const CONNECTORS_CLAIM =
   'Your connectors run from your browser. ZeroSignal never sees your tokens or your data. ' +
   'The vendor sees the API access it would see anyway. Connector content is visible to the ' +
   "operator you route to. On attested nodes the operator can't read it: it stays on the " +
-  'node, or goes to one named provider whose enclave the node checked or that confirms zero ' +
+  'node, or goes to a provider whose enclave the node checked or that confirms zero ' +
   'data retention.'
 
 // The panel lays the claim out as sentences 1–3 over two columns (4 and 5).

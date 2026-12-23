@@ -210,7 +210,7 @@ describe('Settings → Connectors', () => {
       'Your connectors run from your browser. ZeroSignal never sees your tokens or your data. ' +
         'The vendor sees the API access it would see anyway. Connector content is visible to the ' +
         "operator you route to. On attested nodes the operator can't read it: it stays on the " +
-        'node, or goes to one named provider whose enclave the node checked or that confirms ' +
+        'node, or goes to a provider whose enclave the node checked or that confirms ' +
         'zero data retention.',
     )
     expect(screen.getByText('Beta')).toBeTruthy()
@@ -226,8 +226,8 @@ describe('Settings → Connectors', () => {
         'The vendor sees the API access it would see anyway.',
       operator: 'Connector content is visible to the operator you route to.',
       attested:
-        "On attested nodes the operator can't read it: it stays on the node, or goes to one " +
-        'named provider whose enclave the node checked or that confirms zero data retention.',
+        "On attested nodes the operator can't read it: it stays on the node, or goes to a " +
+        'provider whose enclave the node checked or that confirms zero data retention.',
     })
     expect([CLAIM_PARTS.shared, CLAIM_PARTS.operator, CLAIM_PARTS.attested].join(' ')).toBe(
       CONNECTORS_CLAIM,

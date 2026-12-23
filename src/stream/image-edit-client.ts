@@ -10,6 +10,7 @@
 // the node the listener chose: the SDK picks one by the same selection policy,
 // and onReserved reports which.
 
+import { ZsServerError } from './error-catalog.ts'
 import { runImageRequest, type GeneratedImage, type ImageRequestCommon } from './image-client.ts'
 import { base64Decode } from '../lib/encoding.ts'
 import type { ImageMime } from '../state/conversation/response-item.ts'
@@ -20,6 +21,12 @@ export interface RunImageEditOptions extends ImageRequestCommon {
   // part. `seedMime` selects the part's Content-Type and filename extension.
   seedDataUrl: string
   seedMime: ImageMime
+  /**
+   * The chat used connectors, so the seed can show what they returned. Holds
+   * the edit to the nodes connector content may go to, when the user has set
+   * connectors to attested nodes only (connectors/image-edit-gate.ts).
+   */
+  connectorTainted: boolean
 }
 
 export interface RunImageEditResult {
@@ -44,14 +51,29 @@ export async function runImageEdit(opts: RunImageEditOptions): Promise<RunImageE
     ],
   })
 
-  const images = await runImageRequest(opts, {
-    endpoint: '/v1/images/edits',
-    body,
-    // The SDK parses the edit's fields with it; the node sniffs the boundary.
-    contentType,
-    label: 'image edit',
-  })
-  return { images }
+  // Not caught: an edit whose rule can't be evaluated must not go out.
+  const gate =
+    import.meta.env.VITE_ZS_CONNECTORS === '1' && opts.connectorTainted
+      ? (await import('../connectors/image-edit-gate.ts')).connectorImageEditGate()
+      : null
+  try {
+    const images = await runImageRequest(opts, {
+      endpoint: '/v1/images/edits',
+      body,
+      // The SDK parses the edit's fields with it; the node sniffs the boundary.
+      contentType,
+      label: 'image edit',
+      ...(gate ? { admitNode: gate.admitNode } : {}),
+    })
+    return { images }
+  } catch (err) {
+    // The SDK's word for "every node was refused", which would read as the
+    // model being unavailable: say what refused them instead. Read off the
+    // SDK's error, since fromZsError renames the code.
+    const refusal =
+      err instanceof ZsServerError && err.zs?.code === 'no_tee_capacity' ? gate?.refusal() : null
+    throw refusal ?? err
+  }
 }
 
 // Decode a 'data:<mime>;base64,<b64>' URL into raw bytes + its declared MIME.

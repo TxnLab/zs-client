@@ -4,6 +4,7 @@ import { setRail } from '../../rail/rail.ts'
 import conversationReducer, {
   assistantMessageRegenerated,
   assistantTurnRetried,
+  conversationCompacted,
   conversationCreated,
   conversationConnectorsSet,
   conversationConnectorTrusted,
@@ -3499,6 +3500,67 @@ describe('conversation listener — lightbox image-edit', () => {
     },
   )
 
+  // The picture may show what a connector returned, whichever message holds the
+  // call, so the edit carries the whole conversation's taint.
+  it('tells the edit whether the chat used connectors', async () => {
+    vi.stubEnv('VITE_ZS_CONNECTORS', '1')
+    const { store, startListening } = buildTestHarness()
+    const unsubscribe = registerConversationListeners(
+      startListening,
+      stubRun((o) => {
+        queueMicrotask(() => {
+          o.onItemOpened({
+            item: { type: 'tool_call', id: 'fc_1', name: 'linear__list_issues', arguments: '' },
+          })
+          o.onDone()
+        })
+      }),
+    )
+    const edit = (conversationId: string) =>
+      store.dispatch(
+        imageEditFromLightboxRequested({
+          prompt: 'add a dragon',
+          conversationId,
+          seed: { dataUrl: SEED, mime: 'image/png' },
+          binding: EDIT_BINDING,
+        }),
+      )
+    try {
+      const conv = store.dispatch(conversationCreated())
+      const clean = (conv as ReturnType<typeof conversationCreated>).payload.id
+      edit(clean)
+      await vi.waitFor(() => expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(1))
+      expect(imageSpies.runImageEdit.mock.calls[0][0].connectorTainted).toBe(false)
+      await vi.waitFor(() => expect(currentStreamingId(store)).toBeNull())
+
+      store.dispatch(userMessageSubmitted({ content: 'my issues?', conversationId: clean }))
+      await vi.waitFor(() => expect(assistant(store)?.terminalReason).toBe('completed-clean'))
+      await vi.waitFor(() => expect(currentStreamingId(store)).toBeNull())
+      edit(clean)
+      await vi.waitFor(() => expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(2))
+      expect(imageSpies.runImageEdit.mock.calls[1][0].connectorTainted).toBe(true)
+      await vi.waitFor(() => expect(currentStreamingId(store)).toBeNull())
+
+      // Folded into a summary, the call is off the wire but its results aren't
+      // out of the pictures.
+      const sent = selectMessagesForCurrentConversation(store.getState())
+      store.dispatch(
+        conversationCompacted({
+          conversationId: clean,
+          summary: 'earlier turns',
+          supersededMessageIds: sent.map((m) => m.id),
+          anchorCreatedAt: new Date().toISOString(),
+        }),
+      )
+      edit(clean)
+      await vi.waitFor(() => expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(3))
+      expect(imageSpies.runImageEdit.mock.calls[2][0].connectorTainted).toBe(true)
+    } finally {
+      unsubscribe()
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('says the page was in the background when the edit’s link broke under it', async () => {
     const visibility = vi.spyOn(document, 'visibilityState', 'get')
     imageSpies.runImageEdit.mockImplementation(async () => {
@@ -3523,7 +3585,11 @@ describe('conversation listener — lightbox image-edit', () => {
         }),
       )
       await vi.waitFor(() => expect(assistant(store)?.terminalReason).toBe('transport-broken'))
-      expect(store.getState().conversation.error?.code).toBe(BACKGROUND_INTERRUPTION_CODE)
+      // Its picture is in no message, so nothing may offer to run it again.
+      expect(store.getState().conversation.error).toMatchObject({
+        code: BACKGROUND_INTERRUPTION_CODE,
+        cantRerun: true,
+      })
     } finally {
       visibility.mockRestore()
       __resetPageBackgroundForTests()
@@ -6410,10 +6476,16 @@ describe('conversation listener — image operator failover', () => {
       op2Gen?: number | null
       op1Edit?: number | null
       op2Edit?: number | null
+      op2Model?: string
     } = {},
   ): void {
     const o = { op1Gen: 100000, op2Gen: 100000, op1Edit: 200000, op2Edit: 200000, ...f }
-    const mk = (id: bigint, gen: number | null, edit: number | null): CatalogRow => ({
+    const mk = (
+      id: bigint,
+      gen: number | null,
+      edit: number | null,
+      model = 'flux',
+    ): CatalogRow => ({
       operator: {
         id,
         nodeId: 0n,
@@ -6423,10 +6495,10 @@ describe('conversation listener — image operator failover', () => {
         nfdAppId: 0n,
         baseUrl: `https://op${id}.example`,
       },
-      models: ['flux'],
+      models: [model],
       modelInfos: new Map<string, ModelInfo>([
         [
-          'flux',
+          model,
           {
             inputModalities: ['text', 'image'],
             outputModalities: ['image'],
@@ -6435,6 +6507,8 @@ describe('conversation listener — image operator failover', () => {
             imageEditRateMicroUsdc: edit ?? undefined,
             servesImageGen: (gen ?? 0) > 0,
             servesImageEdit: (edit ?? 0) > 0,
+            // What makes two spellings the same model.
+            ...(o.op2Model !== undefined && { weightsDigest: 'sha256:flux' }),
           },
         ],
       ]),
@@ -6445,7 +6519,7 @@ describe('conversation listener — image operator failover', () => {
       ephemeralExpiry: 9999999999,
       lastResolvedAt: Date.now(),
     })
-    setCatalogSnapshot([mk(1n, o.op1Gen, o.op1Edit), mk(2n, o.op2Gen, o.op2Edit)])
+    setCatalogSnapshot([mk(1n, o.op1Gen, o.op1Edit), mk(2n, o.op2Gen, o.op2Edit, o.op2Model)])
     setActiveOperatorBinding({
       operatorId: 1n,
       modelId: 'flux',
@@ -6725,6 +6799,96 @@ describe('conversation listener — image operator failover', () => {
       setCatalogSnapshot([])
     }
   })
+
+  // The SDK pools no spellings on the edits endpoint, so the refusal says
+  // nothing about nodes serving the model under another id.
+  it.each([
+    ['one that qualifies', false],
+    ['none that does', true],
+  ])('edit: after a connector refusal, tries another spelling: %s', async (_label, refuseAll) => {
+    vi.stubEnv('VITE_ZS_CONNECTORS', '1')
+    imageTwoOperatorCatalog({ op2Model: 'bfl/FLUX' })
+    imageSpies.runImageEdit.mockImplementation(async (o: { model: string }) => {
+      if (refuseAll || o.model === 'flux') {
+        throw new ZsServerError({ code: 'connector_attested_required', message: 'refused' })
+      }
+      return okImage
+    })
+    const { store, startListening } = buildTestHarness()
+    const unsubscribe = registerConversationListeners(
+      startListening,
+      stubRun(() => {}),
+    )
+    try {
+      const conversationId = newConversation(store)
+      store.dispatch(
+        userMessageSubmitted({
+          content: 'make it red',
+          attachments: [{ kind: 'image' as const, id: 'att-1', mime: 'image/png', dataUrl: SEED }],
+          conversationId,
+        }),
+      )
+      await vi.waitFor(() => expect(assistant(store)?.terminalReason ?? null).not.toBeNull())
+      expect(imageSpies.runImageEdit.mock.calls.map(([o]) => o.model)).toEqual(['flux', 'bfl/FLUX'])
+      if (refuseAll) {
+        expect(store.getState().conversation.error).toMatchObject({
+          code: 'connector_attested_required',
+        })
+      } else {
+        expect(assistant(store)?.terminalReason).toBe('completed-clean')
+        expect(store.getState().conversation.error).toBeNull()
+      }
+    } finally {
+      unsubscribe()
+      setActiveOperatorBinding(null)
+      setCatalogSnapshot([])
+      vi.unstubAllEnvs()
+    }
+  })
+
+  // The refusal already covers every node serving this id, so a second
+  // candidate for it would only repeat it, waits included.
+  it.each(['connector_attested_required', 'connector_attestation_pending'])(
+    'edit: doesn’t ask the same nodes again after a connector refusal (%s)',
+    async (code) => {
+      vi.stubEnv('VITE_ZS_CONNECTORS', '1')
+      imageTwoOperatorCatalog()
+      imageSpies.runImageEdit.mockImplementation(async () => {
+        throw new ZsServerError({ code, message: 'refused by the rule' })
+      })
+      const { store, startListening } = buildTestHarness()
+      const unsubscribe = registerConversationListeners(
+        startListening,
+        stubRun(() => {}),
+      )
+      try {
+        const conversationId = newConversation(store)
+        store.dispatch(
+          userMessageSubmitted({
+            content: 'make it red',
+            attachments: [
+              { kind: 'image' as const, id: 'att-1', mime: 'image/png', dataUrl: SEED },
+            ],
+            conversationId,
+          }),
+        )
+        await vi.waitFor(() =>
+          expect(store.getState().conversation.error).toMatchObject({
+            code,
+            copy: 'refused by the rule',
+          }),
+        )
+        expect(assistant(store)?.terminalReason).toBe('upstream-errored')
+        expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(1)
+        expect(targetBackoffRemainingMs(1, 0)).toBe(0)
+      } finally {
+        unsubscribe()
+        setActiveOperatorBinding(null)
+        setCatalogSnapshot([])
+        vi.unstubAllEnvs()
+      }
+    },
+  )
 
   it('edit: clears the backoff of the node the SDK served it from, not the candidate', async () => {
     imageTwoOperatorCatalog()

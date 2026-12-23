@@ -240,10 +240,10 @@ describe('the + menu', () => {
     expect(onSwitchModel).toHaveBeenCalled()
   })
 
-  it('says this model’s node isn’t attested, with Switch model', () => {
+  it('says this model’s node doesn’t qualify, with Switch model', () => {
     const { menu } = openMenu({ unavailable: 'private-other-node' })
     expect(within(menu).getByTestId('plus-menu-unavailable').textContent).toBe(
-      "Connectors are set to attested nodes only, and this model's node isn't attested." +
+      "Connectors are set to attested nodes only, and this model's node doesn't qualify." +
         'Switch model',
     )
     expect(within(menu).queryByTestId('plus-menu-row-linear')).toBeNull()
@@ -333,7 +333,7 @@ describe('the in-thread withheld states', () => {
     const card = screen.getByTestId('connector-refusal-card')
     expect(card.textContent).toContain('This chat can only continue on an attested node.')
     expect(card.textContent).toContain(
-      'It used connectors, which are set to attested nodes only, and no attested node is available right now. Nothing was sent or charged.',
+      'It used connectors, which are set to attested nodes only, and no node that can run connectors qualifies right now. Nothing was sent or charged.',
     )
     expect(within(card).queryByRole('button', { name: /retry/i })).toBeNull()
     expect(
@@ -377,7 +377,7 @@ describe('the in-thread withheld states', () => {
   it('say it is this node when an attested node exists', () => {
     render(<ConnectorRefusalCard privateNodeAvailable onContinue={vi.fn()} />)
     expect(screen.getByTestId('connector-refusal-card').textContent).toContain(
-      "It used connectors, which are set to attested nodes only, and this node isn't attested. Nothing was sent or charged.",
+      "It used connectors, which are set to attested nodes only, and this node doesn't qualify. Nothing was sent or charged.",
     )
   })
 })

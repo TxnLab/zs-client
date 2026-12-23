@@ -211,6 +211,24 @@ describe('the review card', () => {
     )
   })
 
+  // The gateway only relays, so the card must not say the content goes to it.
+  it('says the model’s enclave was checked on a Tinfoil gateway', () => {
+    render(
+      <ConnectorPromptCard
+        prompts={[
+          review({
+            attested: { kind: 'passthrough', upstreamHost: 'inference-gateway.tinfoil.sh' },
+          }),
+        ]}
+        onAnswer={vi.fn()}
+      />,
+    )
+    expect(screen.getByTestId('connector-review-attested').textContent).toBe(
+      'Goes encrypted through inference-gateway.tinfoil.sh to the enclave that runs the model. ' +
+        "The operator can't read it; the node checked that enclave before sending.",
+    )
+  })
+
   it('gives no reason for a host the gate has no route for', () => {
     render(
       <ConnectorPromptCard

@@ -43,8 +43,8 @@ const FORBIDDEN = [
   "this node's key hasn't been checked yet", // guardrails.ts TAINTED_PENDING_COPY, ui/copy.ts
   'can only continue on an attested node', // guardrails.ts TAINTED_REFUSAL_COPY, the refusal card
   'through an attested node. The operator', // ui/copy.ts, the review card's passthrough line
-  "Couldn't continue: this node's key isn't attested", // chat/message-view.tsx, the resume refusal
-  "Stopped: this node's key isn't attested", // chat/message-view.tsx, the resume refusal's cut-off row
+  "Couldn't continue: this reply's connector content", // chat/message-view.tsx, the resume refusal
+  "Stopped: this node didn't pass the connector check", // chat/message-view.tsx, the resume refusal's cut-off row
   'No answer: the model kept looking things up', // chat/message-view.tsx, connector-unanswered's cut-off row
   'Web search is off from here on', // ui/composer-connectors.tsx, the thread row (5a)
   "Connectors aren't available with this model", // use-composer-notice.ts (5b)

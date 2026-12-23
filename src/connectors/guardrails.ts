@@ -218,10 +218,10 @@ export const CONNECTOR_STATUS_LINES = {
     "Some of the user's connectors aren't available with this model. Another model can use them.",
   privateNoNode:
     "The user's connectors are paused: the user allows them only on attested nodes, and none " +
-    'is available right now.',
+    'can run them right now.',
   privateOtherNode:
     "The user's connectors are paused: the user allows them only on attested nodes, and this " +
-    "node isn't attested.",
+    "node doesn't qualify.",
   reconnect:
     "One of the user's connectors needs reconnecting. The user can reconnect it from the + " +
     'menu or Settings → Connectors.',
@@ -421,14 +421,13 @@ export const CONNECTOR_VERDICT_WAIT_MS = 8_000
 
 export const TAINTED_REFUSAL_COPY =
   'This chat can only continue on an attested node. It used connectors, which are set to ' +
-  "attested nodes only, so it isn't sent to a node that isn't attested. Nothing was sent or " +
-  'charged.'
+  "attested nodes only, and this node doesn't qualify. Nothing was sent or charged."
 
 /** The seal gate's refusal (seal-gate.ts): the key the node offered at the seal
  *  isn't cleared for connector content. Can follow a paid round, so "more". */
 export const SEAL_REFUSED_COPY =
-  "Couldn't continue on this node: its current key isn't attested, and connector content " +
-  'only goes to attested nodes. Nothing more was sent or charged.'
+  "Couldn't continue on this node: this reply's connector content can only go to an attested " +
+  "node, and this node's current key doesn't qualify. Nothing more was sent or charged."
 
 /** The same when the key hasn't been checked yet: the node will pass shortly. */
 export const SEAL_PENDING_COPY =

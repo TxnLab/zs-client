@@ -61,6 +61,10 @@ export interface ErrorPayload {
   // timestamp is absolute so React re-renders / hydration / tab refocus
   // don't drift the cooldown.
   retryAfterAt?: number
+  // The chat's messages don't hold what the turn needs to run again: an edit
+  // from the image viewer, whose picture isn't kept. Re-running it would send
+  // its prompt as an ordinary message.
+  cantRerun?: true
 }
 
 interface CatalogEntry {

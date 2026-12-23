@@ -562,6 +562,24 @@ export function teeUpstreamAppraised(ref: TeeNodeRef | undefined, binding?: TeeB
 }
 
 /**
+ * Whether the node sends every prompt sealed to an enclave that runs the model
+ * and that it checked itself. A node that also sends images to a hosted API
+ * reads false for its chat models too: the verdict is per node, and SPEC § 3c
+ * gives such a node the weaker wording.
+ *
+ * Picks the `upstream_attested` badge's wording, from the same status as
+ * `teeUpstreamAppraised`. The connector gate reads it too, and passes no `ref`,
+ * so a held status never clears a key it isn't about.
+ */
+export function teeSealedToModelEnclaves(
+  ref: TeeNodeRef | undefined,
+  binding?: TeeBinding,
+): boolean {
+  const status = binding?.status ?? ref?.status
+  return statusUpstreamAppraised(status) && status?.sealedToModelEnclaves === true
+}
+
+/**
  * Whether connector content may go to a node: the operator can't read it there.
  * Stricter than
  * `isTeeAttested`, because it also reads where the attested software sends the
@@ -569,10 +587,10 @@ export function teeUpstreamAppraised(ref: TeeNodeRef | undefined, binding?: TeeB
  *
  * - `sealed-local`: it stays on the node.
  * - `attested-passthrough`: it goes to one named upstream in PASSTHROUGH_ROUTES,
- *   over https, on the evidence that route names.
+ *   over https, on the evidence that route names, image prompts included.
  * - `not-attested`: a judgement, including an attested node that makes no
- *   posture claim, or forwards to an upstream without the evidence its route
- *   needs.
+ *   posture claim, forwards to an upstream without the evidence its route
+ *   needs, or sends image prompts to a second party.
  * - `missing`: OUR gap (no verdict for this recipient yet).
  *
  * Callers that gate on this must treat both of the last two as "no"; see
@@ -618,13 +636,22 @@ export const ATTESTED_PASSTHROUGH_HOST = 'api.x.ai'
  */
 export const APPRAISED_PASSTHROUGH_HOST = 'inference.tinfoil.sh'
 
-export type PassthroughBasis = 'zero-retention' | 'appraised'
+/**
+ * Tinfoil's gateway, which relays prompts the node has sealed to the model's
+ * own enclave and can't read them. Admitted only when the verdict shows that
+ * sealing: an appraisal alone doesn't say the prompt was sealed past the
+ * gateway.
+ */
+export const SEALED_PASSTHROUGH_HOST = 'inference-gateway.tinfoil.sh'
+
+export type PassthroughBasis = 'zero-retention' | 'appraised' | 'model-enclave'
 
 // One table, so a host can't be admitted without saying on what: the review
 // card names the evidence from it, and has no default to fall back on.
 const PASSTHROUGH_ROUTES: ReadonlyArray<{ host: string; basis: PassthroughBasis }> = [
   { host: ATTESTED_PASSTHROUGH_HOST, basis: 'zero-retention' },
   { host: APPRAISED_PASSTHROUGH_HOST, basis: 'appraised' },
+  { host: SEALED_PASSTHROUGH_HOST, basis: 'model-enclave' },
 ]
 
 /** What a qualifying passthrough host was admitted on; null for any other host. */
@@ -671,9 +698,18 @@ function readConnectorAttestation(binding: TeeBinding | undefined): ConnectorAtt
     const evidence: Record<PassthroughBasis, boolean> = {
       'zero-retention': posture.zero_retention === true,
       appraised: statusUpstreamAppraised(binding?.status),
+      'model-enclave': teeSealedToModelEnclaves(undefined, binding),
     }
+    // A turn's image tool writes its prompt from what the model has read,
+    // connector content included, and the node sends that to its image API.
+    const images = posture.image_upstream_base_url
     for (const route of PASSTHROUGH_ROUTES) {
       if (!evidence[route.basis]) continue
+      // The card names one host, so images must go there too. A check of an
+      // enclave covers the text route only: none stands behind an image API.
+      if (images && (route.basis !== 'zero-retention' || !passthroughHost(images, route.host))) {
+        continue
+      }
       const upstreamHost = passthroughHost(posture.upstream_base_url, route.host)
       if (upstreamHost) return { verdict: 'attested-passthrough', upstreamHost }
     }

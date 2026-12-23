@@ -542,6 +542,13 @@ async function runImageTurn<S extends MinimalState, D extends Dispatch<UnknownAc
           ...common,
           seedDataUrl: edit.seed.dataUrl,
           seedMime: edit.seed.mime,
+          // Over every message, compacted ones included, as on the text path.
+          connectorTainted: messagesUseConnectors(
+            selectMessagesForConversation(
+              api.getState() as Parameters<typeof selectMessagesForConversation>[0],
+              conversationId,
+            ),
+          ),
         })
       : await runImageGen({
           ...common,
@@ -835,7 +842,7 @@ async function startAssistantTurn<S extends MinimalState, D extends Dispatch<Unk
       for (let i = 0; i < candidates.length; i++) {
         if (terminalDispatched) break
         const candidate = candidates[i]
-        const isLast = i === candidates.length - 1
+        let isLast = i === candidates.length - 1
         let paymentCommitted = false
         const onPaymentCommitted = () => {
           paymentCommitted = true
@@ -886,6 +893,19 @@ async function startAssistantTurn<S extends MinimalState, D extends Dispatch<Unk
         // outcome.kind === 'error'
         lastErr = outcome.error
         if (terminalDispatched) break
+        // An edit isn't pinned, so the connector rule has judged every node
+        // serving this model id, and another candidate for it would only ask
+        // them again. A candidate with another id (Auto's next model, or
+        // another spelling of this one) has nodes it hasn't asked about.
+        if (
+          import.meta.env.VITE_ZS_CONNECTORS === '1' &&
+          lastErr instanceof ZsServerError &&
+          (lastErr.code === 'connector_attested_required' ||
+            lastErr.code === 'connector_attestation_pending')
+        ) {
+          candidates = candidates.filter((c, j) => j <= i || c.modelId !== candidate.modelId)
+          isLast = i === candidates.length - 1
+        }
         // A node mid-restart (see EPHEMERAL_GAP_RETRIES), the text loop's rule.
         if (
           isLast &&
@@ -2594,9 +2614,10 @@ export function registerConversationListeners<
               streamTerminated({ messageId: assistantId, reason }) as unknown as UnknownAction,
             )
             api.dispatch(
-              streamErrored(
-                failurePayload(outcome.error, reason, turnStartedAt),
-              ) as unknown as UnknownAction,
+              streamErrored({
+                ...failurePayload(outcome.error, reason, turnStartedAt),
+                cantRerun: true,
+              }) as unknown as UnknownAction,
             )
           }
           terminalDispatched = true

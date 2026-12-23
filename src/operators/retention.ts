@@ -204,6 +204,7 @@ const COPY: Record<RetentionTier, RetentionCopy> = {
   },
   // Rendered only for a node this browser verified, so the copy may speak for
   // the node's half; the third party is named, since the node does not see it.
+  // A node that checked the model's enclave gets UPSTREAM_ATTESTED_MODEL_COPY.
   upstream_attested: {
     // Not "Not retained": the model's enclave is the provider's to check, so
     // what the node established is the check, not the outcome.
@@ -249,12 +250,33 @@ const COPY: Record<RetentionTier, RetentionCopy> = {
 }
 
 /**
+ * `upstream_attested` for a node that seals each prompt to the enclave running
+ * the model, so no enclave is left that only the provider checked. Same tier
+ * and word: the evidence is the same kind, and only the wording says which
+ * enclave it is about.
+ */
+const UPSTREAM_ATTESTED_MODEL_COPY: RetentionCopy = {
+  ...COPY.upstream_attested,
+  label: 'Model enclave checked',
+  detail:
+    'Your prompt leaves the node encrypted to the enclave that runs the model, at a provider. The node checked that enclave’s measured code before sending anything. The provider’s gateway passes the prompt along but cannot read it.',
+}
+
+/**
  * Copy for a known tier, else null, never an extra row of `COPY`: that routes an unrecognised,
  * node-authored string to the fixed `RETENTION_UNSTATED` copy instead of a
  * label the node wrote for itself.
+ *
+ * `sealedToModelEnclaves` comes from this browser's verdict
+ * (`teeSealedToModelEnclaves`), never from the node's tier. Leaving it out
+ * gives the reading with an enclave the node did not check (SPEC § 3c).
  */
-export function retentionCopy(v: string | undefined): RetentionCopy | null {
+export function retentionCopy(
+  v: string | undefined,
+  sealedToModelEnclaves = false,
+): RetentionCopy | null {
   if (!v || !isKnownRetention(v)) return null
+  if (v === 'upstream_attested' && sealedToModelEnclaves) return UPSTREAM_ATTESTED_MODEL_COPY
   return COPY[v]
 }
 
