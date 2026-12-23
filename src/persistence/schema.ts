@@ -4,6 +4,7 @@ import type {
   MessageNotice,
   OnDevicePhase,
   TerminalReason,
+  ViewerEdit,
 } from '../state/conversation/slice.ts'
 import type { ResponseItem } from '../state/conversation/response-item.ts'
 import type { ProxyUsageCost } from '../chat/cost-summary.ts'
@@ -133,6 +134,9 @@ export interface Message {
   // assistant turn (keeping turn-taking alternating). Omitted-when-absent on
   // disk per the read-tolerance pattern — no DB_VERSION bump.
   notice?: MessageNotice
+  // Set on an image-viewer edit's prompt (see slice.ts::ChatMessage). Omitted
+  // when absent, like the notice.
+  viewerEdit?: ViewerEdit
 }
 
 export interface ConversationRecord {

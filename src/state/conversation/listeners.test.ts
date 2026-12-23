@@ -22,6 +22,7 @@ import conversationReducer, {
   userMessageEdited,
   userMessageSubmitted,
   imageEditFromLightboxRequested,
+  type ChatMessage,
 } from './slice.ts'
 import { extractTextContent, IMAGE_HISTORY_NOTE } from './response-item.ts'
 import {
@@ -49,8 +50,13 @@ import { PROTO_VERSION } from '@txnlab/zs-proto/wire'
 import {
   getActiveOperatorBinding,
   setActiveOperatorBinding,
+  setEditRerunResolver,
   type ActiveOperatorBinding,
 } from '../../operators/active-binding.ts'
+import {
+  __resetAutoModeMirrorForTests,
+  setAutoModeMirror,
+} from '../../operators/auto-mode-binding.ts'
 import { setCatalogSnapshot } from '../../operators/dispatch-candidates.ts'
 import {
   REQUIRE_TEE_SETTING_LABEL,
@@ -3408,7 +3414,7 @@ describe('conversation listener — lightbox image-edit', () => {
         imageEditFromLightboxRequested({
           prompt: 'make it nighttime',
           conversationId,
-          seed: { dataUrl: SEED, mime: 'image/png' },
+          seed: { id: 'img-1', dataUrl: SEED, mime: 'image/png' },
           binding: EDIT_BINDING,
         }),
       )
@@ -3454,7 +3460,7 @@ describe('conversation listener — lightbox image-edit', () => {
         imageEditFromLightboxRequested({
           prompt: 'add a dragon',
           conversationId,
-          seed: { dataUrl: SEED, mime: 'image/png' },
+          seed: { id: 'img-1', dataUrl: SEED, mime: 'image/png' },
           binding: EDIT_BINDING,
         }),
       )
@@ -3488,7 +3494,7 @@ describe('conversation listener — lightbox image-edit', () => {
           imageEditFromLightboxRequested({
             prompt: 'add a dragon',
             conversationId,
-            seed: { dataUrl: SEED, mime: 'image/png' },
+            seed: { id: 'img-1', dataUrl: SEED, mime: 'image/png' },
             binding: { ...EDIT_BINDING, requireTee },
           }),
         )
@@ -3521,7 +3527,7 @@ describe('conversation listener — lightbox image-edit', () => {
         imageEditFromLightboxRequested({
           prompt: 'add a dragon',
           conversationId,
-          seed: { dataUrl: SEED, mime: 'image/png' },
+          seed: { id: 'img-1', dataUrl: SEED, mime: 'image/png' },
           binding: EDIT_BINDING,
         }),
       )
@@ -3580,21 +3586,196 @@ describe('conversation listener — lightbox image-edit', () => {
         imageEditFromLightboxRequested({
           prompt: 'add a dragon',
           conversationId,
-          seed: { dataUrl: SEED, mime: 'image/png' },
+          seed: { id: 'img-1', dataUrl: SEED, mime: 'image/png' },
           binding: EDIT_BINDING,
         }),
       )
       await vi.waitFor(() => expect(assistant(store)?.terminalReason).toBe('transport-broken'))
-      // Its picture is in no message, so nothing may offer to run it again.
-      expect(store.getState().conversation.error).toMatchObject({
-        code: BACKGROUND_INTERRUPTION_CODE,
-        cantRerun: true,
-      })
+      expect(store.getState().conversation.error?.code).toBe(BACKGROUND_INTERRUPTION_CODE)
     } finally {
       visibility.mockRestore()
       __resetPageBackgroundForTests()
       unsubscribe()
     }
+  })
+
+  // The prompt alone says nothing about a picture: sent as an ordinary turn it
+  // would go to the selected text model, or to Auto's guess at the latest one.
+  describe('run again', () => {
+    const EDITED = 'data:image/png;base64,b2xkZXI='
+    const LATEST = 'data:image/png;base64,bGF0ZXN0'
+
+    const message = (over: Partial<ChatMessage> & Pick<ChatMessage, 'id' | 'role'>) =>
+      ({
+        conversationId: 'set-below',
+        createdAt: '2026-04-20T00:00:00.000Z',
+        terminalReason: over.role === 'assistant' ? 'completed-clean' : null,
+        dirty: false,
+        items: [],
+        microUsdcCharged: null,
+        cachedInputCount: null,
+        proxyCost: null,
+        model: null,
+        usageTokens: null,
+        contextTokens: null,
+        contextWindow: null,
+        incompleteReason: null,
+        compactedOut: false,
+        compactionAnchor: false,
+        ...over,
+      }) satisfies ChatMessage
+    const picture = (id: string, dataUrl: string) =>
+      ({ type: 'image', id, mime: 'image/png', dataUrl, source: 'generated' }) as const
+    /** Two pictures, so editing the latest one instead shows. */
+    const pictures = (over: Partial<ChatMessage> = {}) => [
+      message({ id: 'a1', role: 'assistant', items: [picture('img-edited', EDITED)], ...over }),
+      message({
+        id: 'a2',
+        role: 'assistant',
+        createdAt: '2026-04-20T00:00:01.000Z',
+        items: [picture('img-latest', LATEST)],
+      }),
+    ]
+    const editPrompt = (imageId: string) => [
+      message({
+        id: 'u3',
+        role: 'user',
+        createdAt: '2026-04-20T00:00:02.000Z',
+        items: [{ type: 'text', id: 't3', text: 'add a dragon', annotations: [] }],
+        viewerEdit: { imageId, requireTee: false },
+      }),
+      message({
+        id: 'a3',
+        role: 'assistant',
+        createdAt: '2026-04-20T00:00:03.000Z',
+        terminalReason: 'upstream-errored',
+      }),
+    ]
+
+    const runText = vi.fn()
+    let harness: ReturnType<typeof buildTestHarness>
+    let unsubscribe: () => void
+    let conversationId: string
+
+    const load = (...messages: ChatMessage[]) =>
+      harness.store.dispatch(
+        messagesReplacedForConversation({
+          conversationId,
+          messages: messages.map((m) => ({ ...m, conversationId })),
+        }),
+      )
+    const regenerate = (messageId: string) =>
+      harness.store.dispatch(assistantMessageRegenerated({ messageId, conversationId }))
+    const last = () => selectMessagesForCurrentConversation(harness.store.getState()).at(-1)!
+    const settled = () => vi.waitFor(() => expect(last().terminalReason).not.toBeNull())
+
+    beforeEach(() => {
+      runText.mockReset()
+      harness = buildTestHarness()
+      unsubscribe = registerConversationListeners(harness.startListening, stubRun(runText))
+      const conv = harness.store.dispatch(conversationCreated())
+      conversationId = (conv as ReturnType<typeof conversationCreated>).payload.id
+      setEditRerunResolver((requireTee) => ({
+        ...EDIT_BINDING,
+        modelId: 'edits-now',
+        requireTee,
+      }))
+    })
+    afterEach(() => {
+      unsubscribe()
+      setEditRerunResolver(null)
+      __resetAutoModeMirrorForTests()
+    })
+
+    // An edit held to attested nodes stays held, whatever is selected by then.
+    it.each([
+      { name: 'Regenerate on one that worked', fails: false, auto: false, requireTee: false },
+      { name: 'Retry on one that failed', fails: true, auto: false, requireTee: true },
+      { name: 'Retry under Auto', fails: true, auto: true, requireTee: false },
+    ])(
+      'edits the same picture, where a new edit would go: $name',
+      async ({ fails, auto, requireTee }) => {
+        const resolveRoute = vi.fn(() => null)
+        setAutoModeMirror({ enabled: auto, resolveRoute })
+        if (fails) imageSpies.runImageEdit.mockRejectedValueOnce(new Error('busy'))
+        load(...pictures())
+        harness.store.dispatch(
+          imageEditFromLightboxRequested({
+            prompt: 'add a dragon',
+            conversationId,
+            seed: { id: 'img-edited', dataUrl: EDITED, mime: 'image/png' },
+            binding: { ...EDIT_BINDING, requireTee },
+          }),
+        )
+        await settled()
+        expect(last().terminalReason).toBe(fails ? 'upstream-errored' : 'completed-clean')
+
+        regenerate(last().id)
+        await vi.waitFor(() => expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(2))
+        expect(imageSpies.runImageEdit.mock.calls[1][0]).toMatchObject({
+          prompt: 'add a dragon',
+          seedDataUrl: EDITED,
+          seedMime: 'image/png',
+          model: 'edits-now',
+          requireTee,
+        })
+        await vi.waitFor(() => expect(last().terminalReason).toBe('completed-clean'))
+        expect(harness.store.getState().conversation.error).toBeNull()
+        expect(runText).not.toHaveBeenCalled()
+        expect(resolveRoute).not.toHaveBeenCalled()
+      },
+    )
+
+    it('edits the same picture when its prompt is rewritten', async () => {
+      load(...pictures(), ...editPrompt('img-edited'))
+      harness.store.dispatch(
+        userMessageEdited({ messageId: 'u3', conversationId, content: 'add a castle' }),
+      )
+      await vi.waitFor(() => expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(1))
+      expect(imageSpies.runImageEdit.mock.calls[0][0]).toMatchObject({
+        prompt: 'add a castle',
+        seedDataUrl: EDITED,
+      })
+      expect(runText).not.toHaveBeenCalled()
+    })
+
+    // Once it has run attested-only it stays so: the pin it ran under is gone
+    // when the chat is reopened. A re-run that wasn't held records nothing.
+    it.each([true, false])('remembers running under attested-only (%s)', async (held) => {
+      setEditRerunResolver((requireTee) => ({ ...EDIT_BINDING, requireTee: requireTee || held }))
+      load(...pictures(), ...editPrompt('img-edited'))
+      regenerate('a3')
+      await vi.waitFor(() => expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(1))
+      expect(imageSpies.runImageEdit.mock.calls[0][0].requireTee).toBe(held)
+      expect(messageSelectors.selectById(harness.store.getState(), 'u3')?.viewerEdit).toEqual({
+        imageId: 'img-edited',
+        requireTee: held,
+      })
+    })
+
+    it('finds the picture in a turn folded into a summary', async () => {
+      load(...pictures({ compactedOut: true }), ...editPrompt('img-edited'))
+      regenerate('a3')
+      await vi.waitFor(() => expect(imageSpies.runImageEdit).toHaveBeenCalledTimes(1))
+      expect(imageSpies.runImageEdit.mock.calls[0][0].seedDataUrl).toBe(EDITED)
+    })
+
+    // Never another picture, and never the prompt on its own.
+    it.each([
+      ['the picture is gone', 'img-gone', false, /no longer in this chat/],
+      ['nothing can edit', 'img-edited', true, /No model your settings allow/],
+    ])('sends nothing and says so when %s', async (_label, edits, noEditor, copy) => {
+      if (noEditor) setEditRerunResolver(null)
+      load(...pictures(), ...editPrompt(edits))
+      regenerate('a3')
+      await vi.waitFor(() => expect(last().id).not.toBe('u3'))
+      await settled()
+      expect(last().terminalReason).toBe('upstream-errored')
+      expect(harness.store.getState().conversation.error?.copy).toMatch(copy)
+      expect(currentStreamingId(harness.store)).toBeNull()
+      expect(imageSpies.runImageEdit).not.toHaveBeenCalled()
+      expect(runText).not.toHaveBeenCalled()
+    })
   })
 })
 

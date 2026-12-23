@@ -5,6 +5,7 @@ import conversationReducer, {
   conversationSelectors,
   currentConversationSet,
   pendingConnectorsSet,
+  messageSelectors,
   selectActiveConnectorsForView,
   selectCurrentConversationId,
   selectMessagesForCurrentConversation,
@@ -431,7 +432,34 @@ describe('forkConversation thunk', () => {
     // The branch keeps each turn's footer time and duration.
     expect(copied[1].finishedAt).toBe('2026-04-20T00:00:09.000Z')
     expect('finishedAt' in copied[0]).toBe(false)
+    expect('viewerEdit' in copied[0]).toBe(false)
   })
+
+  // Without it, regenerating the edit after a reload or in a branch would send
+  // its prompt as an ordinary message, or its picture to an unattested node.
+  it.each([true, false])(
+    'keeps an image-viewer edit through a reload and a fork (attested-only: %s)',
+    async (requireTee) => {
+      const codec = identityCodec()
+      const viewerEdit = { imageId: 'img-1', requireTee }
+      await persistMessage(
+        codec,
+        makeTextPersistedMessage('user', 'make it red', {
+          id: 's5',
+          conversationId: 'src',
+          createdAt: '2026-04-20T00:00:05.000Z',
+          viewerEdit,
+        }),
+      )
+      const store = await seedAndLoad(codec)
+      expect(messageSelectors.selectById(store.getState(), 's5')?.viewerEdit).toEqual(viewerEdit)
+      const newId = await store.dispatch(
+        forkConversation(codec, { sourceConversationId: 'src', throughMessageId: 's5' }),
+      )
+      const copied = await loadMessagesForConversation(codec, newId!)
+      expect(copied.at(-1)?.viewerEdit).toEqual(viewerEdit)
+    },
+  )
 
   it('leaves the source conversation byte-identical (fork is strictly additive)', async () => {
     const codec = identityCodec()

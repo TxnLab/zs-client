@@ -24,13 +24,14 @@ import type { AppDispatch, RootState } from '../state/store'
 import { pickEditBinding } from './lightbox-edit-binding'
 
 interface Props {
+  imageId: string
   dataUrl: string
   mime: ImageMime
   onCancel: () => void
   onSubmitted: () => void
 }
 
-export function LightboxEditComposer({ dataUrl, mime, onCancel, onSubmitted }: Props) {
+export function LightboxEditComposer({ imageId, dataUrl, mime, onCancel, onSubmitted }: Props) {
   const [prompt, setPrompt] = useState('')
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const dispatch = useDispatch<AppDispatch>()
@@ -72,7 +73,7 @@ export function LightboxEditComposer({ dataUrl, mime, onCancel, onSubmitted }: P
         imageEditFromLightboxRequested({
           prompt: trimmed,
           conversationId: currentConversationId,
-          seed: { dataUrl, mime },
+          seed: { id: imageId, dataUrl, mime },
           binding,
         }),
       )
@@ -82,6 +83,7 @@ export function LightboxEditComposer({ dataUrl, mime, onCancel, onSubmitted }: P
     currentConversationId,
     dataUrl,
     dispatch,
+    imageId,
     mime,
     onSubmitted,
     selected,

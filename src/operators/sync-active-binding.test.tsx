@@ -7,6 +7,7 @@ import {
   __resetActiveOperatorBindingForTests,
   getActiveOperatorBinding,
   getRelayOperators,
+  resolveEditRerun,
 } from './active-binding'
 import { setPrivacyEnabled } from './privacy-config'
 import { effectiveRequireTee, setOnlyFavorites } from './routing-prefs'
@@ -324,6 +325,26 @@ describe('<SyncActiveOperatorBinding>', () => {
     })
     expect(getActiveOperatorBinding()!.operatorId).toBe(7n)
     expect(getActiveOperatorBinding()!.requireTee).toBe(true)
+  })
+
+  // Read when an image-viewer edit runs again. The edit has no failover and so
+  // no gate of its own: an attested-only one has to bind an attested editor here.
+  it('mirrors where an image-viewer edit runs again, and clears it on unmount', async () => {
+    seedDiscovery([fakeOperator({ id: 7, serves: ['glm-4.6'] })])
+    const editor: Partial<ModelInfo> = { outputModalities: ['image'], servesImageEdit: true }
+    mockUniqueModels.rows = [uniqueRow('flux-edit', editor, 9n)]
+    mockUniqueModels.attestedRows = [uniqueRow('flux-edit', editor, 8n)]
+    fakeSession = {
+      warmRecord: { selectedOperatorId: 7n, selectedModelId: 'glm-4.6' },
+      setSelectedModel: vi.fn(),
+    }
+
+    const { unmount } = render(<SyncActiveOperatorBinding />)
+
+    await waitFor(() => expect(resolveEditRerun(false)?.operatorId).toBe(9n))
+    expect(resolveEditRerun(true)).toMatchObject({ operatorId: 8n, requireTee: true })
+    unmount()
+    expect(resolveEditRerun(false)).toBeNull()
   })
 
   // The control: the identical fleet and selection mirror fine unpinned, so the

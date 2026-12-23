@@ -43,6 +43,7 @@ import {
   imageRouteProgress,
   imageRoutePartial,
   imageEditFromLightboxRequested,
+  viewerEditHeldToAttested,
   messageReceiptApplied,
   outputItemClosed,
   outputItemOpened,
@@ -75,6 +76,7 @@ import {
   deriveHeuristicTitle,
   extractTextContent,
   extractTitleSentinel,
+  findImageItem,
   imageInputDeclaredSupported,
   messagesToWireInput,
   normalizeGeneratedTitle,
@@ -84,6 +86,7 @@ import {
 } from './response-item.ts'
 import {
   getActiveOperatorBinding,
+  resolveEditRerun,
   type ActiveOperatorBinding,
 } from '../../operators/active-binding.ts'
 import { getRail, type Rail } from '../../rail/rail.ts'
@@ -157,6 +160,14 @@ interface SeedImage {
 // loop in `startAssistantTurn`, and as the `terminal` outcome inside
 // `runImageTurn` (the lightbox call site's safety net).
 const NO_SEED_IMAGE_MESSAGE = 'this model only edits images — attach an image or generate one first'
+
+// Why an image-viewer edit can't run again. The chat stops offering it by then
+// (`canRerun` in chat-view), so these answer a click that raced the catalog.
+const EDITED_IMAGE_GONE_MESSAGE =
+  'The image this edits is no longer in this chat, so nothing was sent.'
+// Names the settings because attested-only can be what leaves nothing.
+const NO_EDIT_MODEL_MESSAGE =
+  'No model your settings allow can edit images right now, so nothing was sent.'
 
 // Synthetic `incompleteReason` for a clean-but-empty reasoning-only turn (see
 // the `onEmptyCompletion` handler). Reuses the message's `incompleteReason`
@@ -2192,6 +2203,130 @@ function settlementRoundEnded(ticketId: string, dispatch: (a: UnknownAction) => 
   armSettlementWindowTimer(ticketId, dispatch, SETTLEMENT_WINDOW_TIMEOUT_MS)
 }
 
+/**
+ * What the latest prompt edits, when that prompt came from the image viewer;
+ * null for any other. Its `seed` is null when the chat no longer holds the
+ * picture: editing another one instead would be the wrong edit.
+ */
+function viewerEditOf<S extends MinimalState>(
+  api: ListenerEffectAPI<S, Dispatch<UnknownAction>>,
+  conversationId: string,
+): { messageId: string; seed: SeedImage | null; requireTee: boolean } | null {
+  const state = api.getState() as Parameters<typeof selectMessagesForConversation>[0]
+  const all = selectMessagesForConversation(state, conversationId)
+  const prompt = all.at(-1)
+  if (prompt?.viewerEdit === undefined) return null
+  const { imageId, requireTee } = prompt.viewerEdit
+  return { messageId: prompt.id, seed: findImageItem(all, imageId), requireTee }
+}
+
+/**
+ * Runs an edit started from the image viewer, the first time or again: seats
+ * the assistant slot, forks the abort watcher (mirroring `startAssistantTurn`'s
+ * scaffolding) and surfaces the outcome.
+ */
+async function startViewerEdit<S extends MinimalState, D extends Dispatch<UnknownAction>>(
+  api: ListenerEffectAPI<S, D>,
+  args: {
+    conversationId: string
+    afterCreatedAt: string | undefined
+    seed: SeedImage | null
+    /** Null when nothing can edit right now. */
+    binding: ActiveOperatorBinding | null
+  },
+): Promise<void> {
+  const { conversationId, afterCreatedAt, seed, binding } = args
+  const assistantId = crypto.randomUUID()
+  const model: MessageModelAttribution | null = binding && {
+    operatorId: binding.operatorId,
+    nodeId: binding.nodeId,
+    modelId: binding.modelId,
+    rail: getRail(),
+  }
+  api.dispatch(
+    assistantMessageStarted({
+      id: assistantId,
+      conversationId,
+      afterCreatedAt,
+      model,
+    }) as unknown as UnknownAction,
+  )
+
+  const turnStartedAt = Date.now()
+  const controller = new AbortController()
+  let terminalDispatched = false
+
+  const abortTask = api.fork(async (forkApi) => {
+    const result = await forkApi.pause(
+      api.take(
+        (a): a is ReturnType<typeof streamAbortRequested> =>
+          streamAbortRequested.match(a) && a.payload.assistantMessageId === assistantId,
+      ),
+    )
+    if (result !== null && !controller.signal.aborted) {
+      controller.abort()
+      api.dispatch(
+        streamTerminated({
+          messageId: assistantId,
+          reason: 'user-aborted',
+        }) as unknown as UnknownAction,
+      )
+      terminalDispatched = true
+    }
+  })
+
+  let outcome: ImageTurnOutcome
+  if (seed === null) {
+    outcome = { kind: 'terminal', error: new Error(EDITED_IMAGE_GONE_MESSAGE) }
+  } else if (binding === null) {
+    outcome = {
+      kind: 'error',
+      error: new StreamEndpointConfigUnavailableError(NO_EDIT_MODEL_MESSAGE),
+    }
+  } else {
+    // Single explicit binding — no failover here, so onPaymentCommitted is
+    // a no-op (the commit/retry distinction only matters across candidates).
+    outcome = await runImageTurn({
+      api,
+      assistantId,
+      conversationId,
+      binding,
+      edit: { seed },
+      // The edit is unpinned, so this is the only attestation gate: the
+      // binding carries the selection's pin (pickEditBinding).
+      requireTee: effectiveRequireTee(binding),
+      controller,
+      runImageGen: runImageGeneration,
+      runImageEditFn: runImageEdit,
+      onPaymentCommitted: () => {},
+      terminalAlreadyDispatched: () => terminalDispatched,
+    })
+  }
+  // The turn function no longer self-terminates; surface its outcome here
+  // (unless the abort fork already dispatched the terminal).
+  if (!terminalDispatched) {
+    if (outcome.kind === 'ok') {
+      api.dispatch(
+        streamTerminated({
+          messageId: assistantId,
+          reason: 'completed-clean',
+        }) as unknown as UnknownAction,
+      )
+    } else {
+      const reason =
+        outcome.kind === 'terminal' ? 'upstream-errored' : mapErrorToReason(outcome.error)
+      api.dispatch(streamTerminated({ messageId: assistantId, reason }) as unknown as UnknownAction)
+      api.dispatch(
+        streamErrored(
+          failurePayload(outcome.error, reason, turnStartedAt),
+        ) as unknown as UnknownAction,
+      )
+    }
+    terminalDispatched = true
+  }
+  abortTask.cancel()
+}
+
 export function registerConversationListeners<
   S extends MinimalState,
   D extends Dispatch<UnknownAction>,
@@ -2212,6 +2347,19 @@ export function registerConversationListeners<
     conversationId: string,
     afterCreatedAt: string | undefined,
   ): Promise<void> => {
+    // Running an image-viewer edit again (Retry, Regenerate, or its prompt
+    // rewritten) edits the same picture. Neither Auto nor the selected model
+    // would know the prompt was about one.
+    const viewerEdit = viewerEditOf(api, conversationId)
+    if (viewerEdit !== null) {
+      const { messageId, seed, requireTee } = viewerEdit
+      const binding = resolveEditRerun(requireTee)
+      if (binding !== null && !requireTee && effectiveRequireTee(binding)) {
+        api.dispatch(viewerEditHeldToAttested({ messageId }) as unknown as UnknownAction)
+      }
+      await startViewerEdit(api, { conversationId, afterCreatedAt, seed, binding })
+      return
+    }
     const preDispatchedId = preDispatchAssistantSlotForAutoMode(api, conversationId, afterCreatedAt)
     const autoMode = await resolveAutoModeBinding(api, conversationId)
     // $0 trial user routed to an image surface with no free model: block the
@@ -2531,98 +2679,15 @@ export function registerConversationListeners<
 
   // Lightbox image-edit flow: the user clicked Edit on an existing
   // generated image and submitted a prompt. The reducer already added
-  // the text-only user turn; we dispatch the assistant slot, fork the
-  // abort watcher (mirroring `startAssistantTurn`'s scaffolding), and
-  // run the edit through `runImageTurn` with the explicit binding + seed
-  // from the payload — bypassing both the auto-mode classifier and the
-  // persisted (operator, model) pair.
+  // the text-only user turn. The binding + seed come from the payload,
+  // bypassing both the auto-mode classifier and the persisted
+  // (operator, model) pair.
   unsubs.push(
     startListening({
       actionCreator: imageEditFromLightboxRequested,
       effect: async (action, api) => {
         const { conversationId, createdAt, seed, binding } = action.payload
-        const assistantId = crypto.randomUUID()
-        const model: MessageModelAttribution = {
-          operatorId: binding.operatorId,
-          nodeId: binding.nodeId,
-          modelId: binding.modelId,
-          rail: getRail(),
-        }
-        api.dispatch(
-          assistantMessageStarted({
-            id: assistantId,
-            conversationId,
-            afterCreatedAt: createdAt,
-            model,
-          }) as unknown as UnknownAction,
-        )
-
-        const turnStartedAt = Date.now()
-        const controller = new AbortController()
-        let terminalDispatched = false
-
-        const abortTask = api.fork(async (forkApi) => {
-          const result = await forkApi.pause(
-            api.take(
-              (a): a is ReturnType<typeof streamAbortRequested> =>
-                streamAbortRequested.match(a) && a.payload.assistantMessageId === assistantId,
-            ),
-          )
-          if (result !== null && !controller.signal.aborted) {
-            controller.abort()
-            api.dispatch(
-              streamTerminated({
-                messageId: assistantId,
-                reason: 'user-aborted',
-              }) as unknown as UnknownAction,
-            )
-            terminalDispatched = true
-          }
-        })
-
-        // Single explicit binding — no failover here, so onPaymentCommitted is
-        // a no-op (the commit/retry distinction only matters across candidates).
-        const outcome = await runImageTurn({
-          api,
-          assistantId,
-          conversationId,
-          binding,
-          edit: { seed },
-          // The edit is unpinned, so this is the only attestation gate: the
-          // binding carries the selection's pin (pickEditBinding).
-          requireTee: effectiveRequireTee(binding),
-          controller,
-          runImageGen: runImageGeneration,
-          runImageEditFn: runImageEdit,
-          onPaymentCommitted: () => {},
-          terminalAlreadyDispatched: () => terminalDispatched,
-        })
-        // The turn function no longer self-terminates; surface its outcome here
-        // (unless the abort fork already dispatched the terminal).
-        if (!terminalDispatched) {
-          if (outcome.kind === 'ok') {
-            api.dispatch(
-              streamTerminated({
-                messageId: assistantId,
-                reason: 'completed-clean',
-              }) as unknown as UnknownAction,
-            )
-          } else {
-            const reason =
-              outcome.kind === 'terminal' ? 'upstream-errored' : mapErrorToReason(outcome.error)
-            api.dispatch(
-              streamTerminated({ messageId: assistantId, reason }) as unknown as UnknownAction,
-            )
-            api.dispatch(
-              streamErrored({
-                ...failurePayload(outcome.error, reason, turnStartedAt),
-                cantRerun: true,
-              }) as unknown as UnknownAction,
-            )
-          }
-          terminalDispatched = true
-        }
-        abortTask.cancel()
+        await startViewerEdit(api, { conversationId, afterCreatedAt: createdAt, seed, binding })
       },
     }),
   )

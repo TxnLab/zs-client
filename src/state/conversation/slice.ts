@@ -127,6 +127,15 @@ export interface Conversation {
  *  output. */
 export type MessageNotice = 'image-funds'
 
+export interface ViewerEdit {
+  /** The ImageItem it edits, elsewhere in the same chat. */
+  imageId: string
+  /** It has been held to attested nodes, by the selection's pin or the setting,
+   *  and stays held from then on. Kept here because the pin doesn't last:
+   *  reopening the chat selects the model that did the edit, unpinned. */
+  requireTee: boolean
+}
+
 // What answered the turn: re-pointed by auto mode and per failover attempt,
 // frozen once the turn ends. User messages carry `model: null`, as do rows
 // stored before it.
@@ -231,6 +240,10 @@ export interface ChatMessage {
   // ordinary turn. The turn still carries real `items` text so it rides the
   // wire as a normal assistant turn.
   notice?: MessageNotice
+  // On the prompt of an edit started from the image viewer. Running the turn
+  // again edits that picture; without it the prompt would go out as an ordinary
+  // message.
+  viewerEdit?: ViewerEdit
 }
 
 export type HydrationStatus = 'idle' | 'loading' | 'ready' | 'error'
@@ -752,8 +765,8 @@ export const conversationSlice = createSlice({
     // Lightbox image-edit submission. The user clicked Edit on a generated
     // image in the lightbox and typed a prompt. The seed image is an
     // existing assistant-produced image, not a user attachment — so the
-    // reducer adds a text-only user message and lets the listener call
-    // `runImageEditTurn` with an explicit seed + binding (bypassing both
+    // reducer adds a text-only user message that names it, and lets the
+    // listener run the edit with an explicit seed + binding (bypassing both
     // the auto-mode classifier and the persisted (operator, model) pair).
     imageEditFromLightboxRequested: {
       reducer(
@@ -763,7 +776,7 @@ export const conversationSlice = createSlice({
           conversationId: string
           items: ResponseItem[]
           createdAt: string
-          seed: { dataUrl: string; mime: ImageMime }
+          seed: { id: string; dataUrl: string; mime: ImageMime }
           binding: {
             operatorId: bigint
             nodeId: bigint
@@ -796,6 +809,10 @@ export const conversationSlice = createSlice({
           incompleteReason: null,
           compactedOut: false,
           compactionAnchor: false,
+          viewerEdit: {
+            imageId: action.payload.seed.id,
+            requireTee: action.payload.binding.requireTee === true,
+          },
         })
         const conv = state.conversations.entities[action.payload.conversationId]
         if (conv) {
@@ -807,7 +824,7 @@ export const conversationSlice = createSlice({
       prepare(input: {
         prompt: string
         conversationId: string
-        seed: { dataUrl: string; mime: ImageMime }
+        seed: { id: string; dataUrl: string; mime: ImageMime }
         binding: {
           operatorId: bigint
           nodeId: bigint
@@ -1489,6 +1506,14 @@ export const conversationSlice = createSlice({
       state.error = null
       state.lastActualTokens = null
     },
+    // An image-viewer edit first made without the attested-only constraint is
+    // running again under it.
+    viewerEditHeldToAttested(state, action: PayloadAction<{ messageId: string }>) {
+      const prompt = state.messages.entities[action.payload.messageId]
+      if (!prompt?.viewerEdit) return
+      prompt.viewerEdit.requireTee = true
+      prompt.dirty = true
+    },
     // A turn blocked before dispatch still fills its slot: with real text items
     // it replays as an ordinary assistant turn, so roles keep alternating and a
     // later question isn't coalesced into the blocked prompt (which discarding
@@ -1996,6 +2021,7 @@ export const {
   streamTerminated,
   assistantMessageRegenerated,
   assistantTurnRetried,
+  viewerEditHeldToAttested,
   assistantNoticeApplied,
   streamErrored,
   chatErrorDismissed,

@@ -20,7 +20,7 @@ import type {
 import type { ResponseItem } from '../state/conversation/response-item.ts'
 import { isChatVendorId, type ChatVendorId } from '../connectors/chat-allowlist.ts'
 import { isConnectorToolName } from '../connectors/connector-name.ts'
-import type { MessageNotice } from '../state/conversation/slice.ts'
+import type { MessageNotice, ViewerEdit } from '../state/conversation/slice.ts'
 import type { ProxyUsageCost } from '../chat/cost-summary.ts'
 
 export type {
@@ -375,6 +375,7 @@ async function encryptMessage(codec: EncryptionCodec, m: Message): Promise<Messa
     compactedOut?: boolean
     compactionAnchor?: boolean
     notice?: MessageNotice
+    viewerEdit?: ViewerEdit
   } = {
     items: m.items.map(
       import.meta.env.VITE_ZS_CONNECTORS === '1'
@@ -405,6 +406,7 @@ async function encryptMessage(codec: EncryptionCodec, m: Message): Promise<Messa
     // Notice marker rides the priv blob, omitted when absent so legacy decoders
     // see the same on-disk shape — no DB_VERSION bump.
     ...(m.notice ? { notice: m.notice } : {}),
+    ...(m.viewerEdit ? { viewerEdit: m.viewerEdit } : {}),
   }
   const encrypted = await codec.encrypt(JSON.stringify(priv), messageAAD(m.conversationId, m.id))
   return {
@@ -444,6 +446,7 @@ async function decryptMessage(codec: EncryptionCodec, record: MessageRecord): Pr
     compactedOut?: boolean
     compactionAnchor?: boolean
     notice?: MessageNotice
+    viewerEdit?: Partial<ViewerEdit>
   }
   // Normalize legacy items on read (no DB_VERSION bump):
   //  - Pre-7.0 rows persisted the image-tool status marker with discriminant
@@ -534,6 +537,16 @@ async function decryptMessage(codec: EncryptionCodec, record: MessageRecord): Pr
     // (absent on every legacy/normal row, or an unknown future value) leaves
     // the turn a plain assistant message.
     ...(priv.notice === 'image-funds' ? { notice: priv.notice } : {}),
+    // Anything but an explicit false reads as attested-only: the safe side to
+    // be wrong on for where a picture goes.
+    ...(typeof priv.viewerEdit?.imageId === 'string'
+      ? {
+          viewerEdit: {
+            imageId: priv.viewerEdit.imageId,
+            requireTee: priv.viewerEdit.requireTee !== false,
+          },
+        }
+      : {}),
   }
 }
 

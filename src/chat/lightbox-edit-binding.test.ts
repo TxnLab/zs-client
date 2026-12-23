@@ -5,7 +5,12 @@ import type { ModelInfo } from '../stream/operator-details'
 import type { SelectedModelView, UniqueModelRow } from '../operators/catalog'
 import { setRequireTee } from '../operators/routing-prefs'
 
-import { editCandidatePool, hasAnyEditCapableModel, pickEditBinding } from './lightbox-edit-binding'
+import {
+  editCandidatePool,
+  hasAnyEditCapableModel,
+  pickEditBinding,
+  pickRerunBinding,
+} from './lightbox-edit-binding'
 
 function operator(id: bigint, suffix: string): RoutableNode {
   return {
@@ -317,6 +322,72 @@ describe('pickEditBinding under an attestation constraint', () => {
       attestedRows: [dearAttested],
     })
     expect(binding!.requireTee).toBe(false)
+  })
+
+  describe('running an earlier edit again', () => {
+    const rows = [cheapUnattested, dearAttested]
+    const attestedRows = [dearAttested]
+    const rerun = (selected: SelectedModelView, requireTee: boolean) =>
+      pickRerunBinding({ selected, rows, attestedRows }, requireTee)
+
+    // Reopening the chat selects the model that did the edit, with no pin.
+    it('keeps an attested-only edit off an unpinned selection that can edit', () => {
+      expect(rerun(selectedFromRow(cheapUnattested), true)).toMatchObject({
+        modelId: 'flux-edit-attested',
+        requireTee: true,
+      })
+      expect(
+        pickRerunBinding(
+          { selected: selectedFromRow(cheapUnattested), rows, attestedRows: [] },
+          true,
+        ),
+      ).toBeNull()
+    })
+
+    it('keeps the selected model when an attested node serves it, cheaper ones aside', () => {
+      const dearer = row({
+        operatorId: 8n,
+        suffix: 'dearer',
+        modelId: 'flux-edit-dearer',
+        edit: true,
+        inputPrice: 1,
+      })
+      expect(
+        pickRerunBinding(
+          {
+            // Selected on another, unattested node.
+            selected: selectedFromRow({ ...dearer, defaultOperator: operator(9n, 'other') }),
+            rows,
+            attestedRows: [dearAttested, dearer],
+          },
+          true,
+        ),
+      ).toMatchObject({ modelId: 'flux-edit-dearer', operatorId: 8n, requireTee: true })
+    })
+
+    it('goes where a new edit would when the first wasn’t held to attested nodes', () => {
+      expect(rerun(selectedFromRow(cheapUnattested), false)).toMatchObject({
+        modelId: 'flux-edit-cheap',
+        requireTee: false,
+      })
+    })
+
+    // Still held by the selection or the setting: the selected editor stands.
+    it.each(['pin', 'setting'])('keeps the selected editor under the %s', (by) => {
+      const selectedEditor = row({
+        operatorId: 8n,
+        suffix: 'mine',
+        modelId: 'flux-edit-selected',
+        edit: true,
+        inputPrice: 1,
+      })
+      if (by === 'setting') setRequireTee(true)
+      const selected = by === 'pin' ? pinned(selectedEditor) : selectedFromRow(selectedEditor)
+      expect(rerun(selected, true)).toMatchObject({
+        modelId: 'flux-edit-selected',
+        requireTee: true,
+      })
+    })
   })
 
   // The button's visibility and the submit's choice read ONE helper. Asserted

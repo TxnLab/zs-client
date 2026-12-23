@@ -19,6 +19,7 @@ import conversationReducer, {
   currentConversationSet,
   zsToolCallStatusChanged,
   outputItemOpened,
+  streamErrored,
   streamTerminated,
   textDeltaAppended,
   messagesAdapter,
@@ -310,6 +311,8 @@ vi.mock('../stream/operator-details', async (importOriginal) => ({
 }))
 vi.mock('../operators/catalog', () => ({
   EMPTY_BUILTIN_TOOLS: [],
+  compareUniqueModelRows: () => 0,
+  rowServesWireId: (row: { modelId: string }, id: string) => row.modelId === id,
   useOperatorCatalog: mockUseOperatorCatalog,
   useSelectedModel: mockUseSelectedModel,
   useUniqueModels: () => mockUseUniqueModels(),
@@ -476,6 +479,7 @@ function buildState(input: {
       incompleteReason: m.incompleteReason ?? null,
       compactedOut: m.compactedOut ?? false,
       compactionAnchor: m.compactionAnchor ?? false,
+      ...(m.viewerEdit ? { viewerEdit: m.viewerEdit } : {}),
     }
   })
   return {
@@ -5243,6 +5247,120 @@ describe('<Chat> per-message action row', () => {
     // a1's own prior turn ("first") is non-empty, so it keeps Regenerate — this
     // is per-row, not a thread-wide switch.
     expect(screen.getAllByTestId('message-regenerate')).toHaveLength(1)
+  })
+
+  // Running it again drops the picture it made before anything is sent, so an
+  // edit nothing can run would cost the user that picture for an error.
+  describe('on an image-viewer edit', () => {
+    const editor = {
+      modelId: 'flux-edit',
+      displayModelId: 'flux-edit',
+      servingOperators: [],
+      defaultOperator: DEFAULT_SELECTED_MODEL_OPERATOR,
+      defaultModelInfo: { inputModalities: [], outputModalities: ['image'], servesImageEdit: true },
+    }
+    const catalog = (rows: unknown[], attestedRows: unknown[]) =>
+      mockUseUniqueModels.mockReturnValue({
+        rows,
+        attestedRows,
+        isLoading: false,
+        hasResolvedOnce: true,
+        error: null,
+      })
+    const picture = (id: string): ResponseItem => ({
+      type: 'image',
+      id,
+      mime: 'image/png',
+      dataUrl: 'data:image/png;base64,AAAA',
+      source: 'generated',
+    })
+    const thread = (
+      viewerEdit: ChatMessage['viewerEdit'],
+      source: Partial<ChatMessage> = {},
+      reason: ChatMessage['terminalReason'] = 'completed-clean',
+    ) =>
+      buildState({
+        messages: [
+          {
+            id: 'a0',
+            role: 'assistant',
+            content: '',
+            customItems: [picture('img-1')],
+            terminalReason: 'completed-clean',
+            ...source,
+          },
+          { id: 'u1', role: 'user', content: 'make it red', viewerEdit },
+          {
+            id: 'a1',
+            role: 'assistant',
+            content: '',
+            customItems: [picture('img-2')],
+            terminalReason: reason,
+          },
+        ],
+      })
+    const open = { imageId: 'img-1', requireTee: false }
+    const attestedOnly = { imageId: 'img-1', requireTee: true }
+
+    afterEach(() => catalog([], []))
+
+    it.each([
+      { name: 'a model can edit', edit: open, attested: [] },
+      {
+        name: 'an attested one can, for an attested-only edit',
+        edit: attestedOnly,
+        attested: [editor],
+      },
+      {
+        name: 'its picture is in a summarized turn',
+        edit: open,
+        attested: [],
+        source: { compactedOut: true },
+      },
+    ])('offers Regenerate and Edit while $name', ({ edit, attested, source }) => {
+      catalog([editor], attested)
+      renderChat(thread(edit, source))
+      expect(screen.getAllByTestId('message-regenerate')).toHaveLength(1)
+      expect(screen.getAllByTestId('user-message-edit')).toHaveLength(1)
+    })
+
+    it.each([
+      { name: 'nothing can edit', edit: open, rows: [] },
+      {
+        name: 'only unattested models can, for an attested-only edit',
+        edit: attestedOnly,
+        rows: [editor],
+      },
+      { name: 'its picture is gone', edit: { ...open, imageId: 'img-gone' }, rows: [editor] },
+    ])('offers no way to run it again while $name', ({ edit, rows }) => {
+      catalog(rows, [])
+      renderChat(thread(edit))
+      expect(screen.queryByTestId('message-regenerate')).toBeNull()
+      expect(screen.queryByTestId('user-message-edit')).toBeNull()
+      cleanup()
+      renderChat(thread(edit, {}, 'transport-broken'))
+      expect(screen.queryByTestId('message-retry')).toBeNull()
+    })
+
+    it('won’t save a rewritten prompt once nothing can edit', () => {
+      catalog([editor], [])
+      const { store } = renderChatWithStore(thread(open))
+      fireEvent.click(screen.getByTestId('user-message-edit'))
+      fireEvent.change(screen.getByTestId('user-message-edit-textarea'), {
+        target: { value: 'make it blue' },
+      })
+      const save = () => screen.getByTestId('user-message-edit-save') as HTMLButtonElement
+      expect(save().disabled).toBe(false)
+
+      catalog([], [])
+      act(() => {
+        store.dispatch(streamErrored({ kind: 'user', copy: 'any change that re-renders' }))
+      })
+      expect(save().disabled).toBe(true)
+      expect(screen.getByTestId('user-message-edit-helper').textContent).toBe(
+        'This message can’t be sent again right now.',
+      )
+    })
   })
 
   it('Regenerate is disabled across the thread while a stream is in flight', () => {
