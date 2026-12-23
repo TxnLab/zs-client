@@ -85,6 +85,7 @@ const SITEMAP_PATHS = [
   '/using-the-proxy/overview',
   '/using-the-proxy/quick-start',
   '/using-the-proxy/running-as-a-service',
+  '/using-the-proxy/running-in-docker',
   '/using-the-proxy/wallet-and-funding',
 ].sort()
 
