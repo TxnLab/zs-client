@@ -1,5 +1,5 @@
 {
-  "docsCommit": "c909cadb63e63c2e4f8148773f4ea7a68755bf6d",
+  "docsCommit": "993ff7f0c94fbcb1bc4c68326d5dd4310c40b283",
   "pageCount": 71,
   "chunkCount": 941,
   "chunks": [
@@ -4261,7 +4261,7 @@
       "page": "Running in Docker",
       "heading": "Running in Docker",
       "urlPath": "/using-the-proxy/running-in-docker",
-      "text": "Every release of the proxy is also published as a container image,\n`ghcr.io/txnlab/zs-proxy`, for `linux/amd64` and `linux/arm64`. Use it to run\nthe proxy beside an agent or app that already runs in Docker, or on a server\nyou'd rather not install onto. Each image is tagged with its release\n(`v0.44.1`) and with `latest`, which follows the newest release.\n\nEverything the proxy keeps (your wallet, the spend tally, the record of open\nrequests, the operator list) lives in one Docker volume, mounted at `/data`."
+      "text": "Every release of the proxy is also published as a container image,\n`ghcr.io/txnlab/zs-proxy`, for `linux/amd64` and `linux/arm64`. Use it to run\nthe proxy beside an agent or app that already runs in Docker, or on a server\nyou'd rather not install onto. Each image is tagged with its release version\n(`vX.Y.Z`) and with `latest`, which follows the newest release.\n\nEverything the proxy keeps (your wallet, the spend tally, the record of open\nrequests, the operator list) lives in one Docker volume, mounted at `/data`."
     },
     {
       "page": "Running in Docker",
@@ -4303,13 +4303,13 @@
       "page": "Running in Docker",
       "heading": "Running in Docker › Day to day",
       "urlPath": "/using-the-proxy/running-in-docker#day-to-day",
-      "text": "Run any proxy command in a one-off container on the same volume:\n\ndocker run --rm -v zs-data:/data -e ZEROSIGNAL_KEYSTORE_PASSPHRASE \\\n  -e PROXY_SPEND_DAILY_CAP_USDC=10 ghcr.io/txnlab/zs-proxy status\n\n`status` reads the cap from its own environment, which is why the command passes\nit too. `tickets`, `wallet show`, and `fund` work the same way.\n\n* **One running proxy per volume.** The spend tally and the open-request\n  journal belong to one serving proxy. One-off commands like the one above are\n  fine beside it.\n* **Stopping:** `docker stop zs-proxy` lets requests in progress finish.\n  `--stop-timeout 60` gives a long streaming reply time to complete; Docker's\n  default of 10 seconds can cut one off.\n* **Upgrading:** pull the new image, then remove and re-create the container\n  with the same command. The wallet and history stay in the volume.\n\ndocker pull ghcr.io/txnlab/zs-proxy\n  docker rm -f zs-proxy\n  # then the docker run command from \"Start the proxy\"\n\nTo choose when you upgrade, use a release tag such as\n  `ghcr.io/txnlab/zs-proxy:v0.44.1` instead of `latest`.\n* **Settings:** a `config.yaml` in the volume works as it does anywhere else\n  (see Configuration). The image sets the listen address to\n  `0.0.0.0:9376` with `PROXY_SERVER_LISTEN`, which overrides `server.listen`."
+      "text": "Run any proxy command in a one-off container on the same volume:\n\ndocker run --rm -v zs-data:/data -e ZEROSIGNAL_KEYSTORE_PASSPHRASE \\\n  -e PROXY_SPEND_DAILY_CAP_USDC=10 ghcr.io/txnlab/zs-proxy status\n\n`status` reads the cap from its own environment, which is why the command passes\nit too. `tickets`, `wallet show`, and `fund` work the same way.\n\n* **One running proxy per volume.** The spend tally and the open-request\n  journal belong to one serving proxy. One-off commands like the one above are\n  fine beside it.\n* **Stopping:** `docker stop zs-proxy` lets requests in progress finish.\n  `--stop-timeout 60` gives a long streaming reply time to complete; Docker's\n  default of 10 seconds can cut one off.\n* **Upgrading:** pull the new image, then remove and re-create the container\n  with the same command. The wallet and history stay in the volume.\n\ndocker pull ghcr.io/txnlab/zs-proxy\n  docker rm -f zs-proxy\n  # then the docker run command from \"Start the proxy\"\n\nTo choose when you upgrade, use a release tag,\n  `ghcr.io/txnlab/zs-proxy:vX.Y.Z`, instead of `latest`. The\n  releases page lists them.\n* **Settings:** a `config.yaml` in the volume works as it does anywhere else\n  (see Configuration). The image sets the listen address to\n  `0.0.0.0:9376` with `PROXY_SERVER_LISTEN`, which overrides `server.listen`."
     },
     {
       "page": "Running in Docker",
       "heading": "Running in Docker › Checking an image",
       "urlPath": "/using-the-proxy/running-in-docker#checking-an-image",
-      "text": "Each image carries a signed record of the release tag, commit, and build that\nproduced it. To check one before you run it, with the\nGitHub CLI:\n\ngh attestation verify oci://ghcr.io/txnlab/zs-proxy:v0.44.1 \\\n  --repo TxnLab/zs-proxy --deny-self-hosted-runners \\\n  --signer-workflow TxnLab/zs-proxy/.github/workflows/release-docker.yml \\\n  --source-ref refs/tags/v0.44.1\n\nIt prints nothing and exits `0` when the image checks out. Write `TxnLab` with\nthat capitalization; the check is case-sensitive."
+      "text": "Each image carries a signed record of the release tag, commit, and build that\nproduced it. To check one before you run it, with the\nGitHub CLI, putting the release you run in place of\n`vX.Y.Z` in both places:\n\ngh attestation verify oci://ghcr.io/txnlab/zs-proxy:vX.Y.Z \\\n  --repo TxnLab/zs-proxy --deny-self-hosted-runners \\\n  --signer-workflow TxnLab/zs-proxy/.github/workflows/release-docker.yml \\\n  --source-ref refs/tags/vX.Y.Z\n\nIt prints nothing and exits `0` when the image checks out. Write `TxnLab` with\nthat capitalization; the check is case-sensitive."
     },
     {
       "page": "Running in Docker",
