@@ -107,16 +107,25 @@ and answers 503 unless those and the vars below are set. Full prose in
 ## Bundle traps
 
 - **The Unifold SDK must never be reached by a static import.**
-  `@unifold/connect-react` plus its required `@solana/web3.js` peer are ~708 KB.
-  They live in one chunk behind the dynamic `import('./unifold-lane')` in
-  `src/funding/onramp/unifold-card.tsx`. Rollup follows *static* imports straight
+  `@unifold/connect-react` is ~1 MB. It lives in one chunk behind the dynamic
+  `import('./unifold-lane')` in `src/funding/onramp/unifold-card.tsx`. Its
+  required peer, `@solana/web3.js`, is a second chunk (~130 KB) that loads when a
+  Solana wallet payment is sent. Rollup follows *static* imports straight
   through a `React.lazy` boundary, so a single `import … from
   '@unifold/connect-react'` anywhere in the chat graph silently hoists the whole
   chunk into `chat-view`'s eager dependencies — it still compiles, still
   type-checks, still passes every behavioural test, and every chat page load
-  quietly pays 708 KB. `unifold-card.test.ts` scans the source tree and fails if
+  quietly pays for it. `unifold-card.test.ts` scans the source tree and fails if
   any module outside `unifold-lane.tsx` / `unifold-config.ts` imports the SDK.
   Type-only imports (`import type …`) are fine — TypeScript erases them.
+- **`@unifold/connect-react` 0.1.82 is patched** (`patches/`). It loads
+  `@solana/web3.js` when a user pays from a connected Solana wallet, behind the
+  same `/* @vite-ignore */` as below, so the build shipped a bare import no
+  browser can resolve. Dev resolves it, so only production broke. The patch
+  removes the comment, as Unifold did in 0.1.89: when upgrading to that or later,
+  delete the patch, its `patchedDependencies` entry and the hold in
+  `renovate.json`. `pnpm verify:build` fails a client bundle holding any other
+  `import('package-name')`.
 - **`@stripe/crypto` is a devDependency on purpose.** It is an *optional* peer of
   `@unifold/connect-react`, reached only by that SDK's "Pay with Link" screen via
   a bare `import('@stripe/crypto')` carrying `/* @vite-ignore */`. That comment is

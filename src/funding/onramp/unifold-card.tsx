@@ -3,8 +3,8 @@ import { Suspense, lazy, type ReactNode } from 'react'
 import type { UnifoldLaneProps } from './unifold-lane'
 
 /**
- * The only route to `./unifold-lane` — and therefore to the Unifold SDK and
- * its `@solana/web3.js` peer (~700 KB together).
+ * The only route to `./unifold-lane` — and therefore to the Unifold SDK (~1 MB)
+ * and its `@solana/web3.js` peer.
  *
  * This module must never statically import anything from
  * `@unifold/connect-react`, directly or transitively. Rollup follows static

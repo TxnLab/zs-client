@@ -60,7 +60,7 @@ function collectJs(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name)
     if (entry.isDirectory()) out.push(...collectJs(path))
-    else if (entry.name.endsWith('.js')) out.push(path)
+    else if (/\.m?js$/.test(entry.name)) out.push(path)
   }
   return out
 }
@@ -105,6 +105,24 @@ for (const m of bundle.matchAll(devTeeSwitch)) {
         `That widens the TEE allowlist so this build vouches for node images and compose ` +
         `skeletons that were never published — the single guarantee confidential mode is sold ` +
         `on. Unset it (and the VITE_ZS_DEV_TEE_* lists), delete .output/ and dist/, and rebuild.`,
+    )
+  }
+}
+
+// A package imported by its bare name can't load in a browser: the page has no
+// import map. The bundler resolves such imports unless the package marks one
+// `@vite-ignore`, and then only the built app breaks, when a user reaches that
+// code; the dev server resolves it. Unifold's Solana wallet payment shipped
+// that way (patches/).
+//
+// `@stripe/crypto` is the one we leave: its screen is off
+// (src/funding/onramp/unifold-config.ts).
+const UNREACHED_IMPORTS = new Set(['@stripe/crypto'])
+for (const [, , name] of bundle.matchAll(/\bimport\(\s*(["'`])([@a-z][^"'`:]*)\1\s*\)/g)) {
+  if (!UNREACHED_IMPORTS.has(name)) {
+    fail(
+      `the client bundle has \`import('${name}')\`, which no browser can resolve. ` +
+        'Find the package that hides it from the bundler (`@vite-ignore`), then update or patch it.',
     )
   }
 }

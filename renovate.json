@@ -116,6 +116,11 @@
       "enabled": false
     },
     {
+      "description": "Held at 0.1.82 while it is patched (src/funding/AGENTS.md): pnpm refuses to install a version the patch isn't for, which would fail the whole funding group.",
+      "matchPackageNames": ["@unifold/connect-react"],
+      "enabled": false
+    },
+    {
       "description": "Comes from the vendor's CDN, not the registry (AGENTS.md); bumped by hand.",
       "matchPackageNames": ["xlsx"],
       "enabled": false

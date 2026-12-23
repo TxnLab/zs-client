@@ -1,0 +1,16 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 577947312592f700917d6f32b760a239745a3389..a74e7c77d34bead59ff715ed3f7eceae94a33947 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -43783,10 +43783,7 @@ function WalletConnect({
+       },
+       publishableKey
+     );
+-    const { VersionedTransaction } = await import(
+-      /* @vite-ignore */
+-      "@solana/web3.js"
+-    );
++    const { VersionedTransaction } = await import("@solana/web3.js");
+     const bin = atob(buildResp.transaction);
+     const bytes = new Uint8Array(bin.length);
+     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);

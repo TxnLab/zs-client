@@ -3,8 +3,8 @@ import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 /**
- * `@unifold/connect-react` + its required `@solana/web3.js` peer are ~700 KB.
- * They belong in a chunk nobody downloads unless they open the card lane.
+ * `@unifold/connect-react` is ~1 MB. It belongs in a chunk nobody downloads
+ * unless they open the card lane.
  *
  * Rollup follows *static* imports straight through a `React.lazy` boundary, so
  * one static `import … from '@unifold/connect-react'` anywhere in the chat
@@ -73,8 +73,8 @@ describe('Unifold SDK stays out of the eager bundle', () => {
   })
 
   it('nothing statically imports @solana/web3.js', () => {
-    // Not imported directly anywhere — it rides in as the SDK's peer, inside
-    // the lazy chunk. A direct import would drag it into the eager graph.
+    // Not imported directly anywhere — the SDK loads its peer as a chunk of its
+    // own when it needs it. A direct import would drag it into the eager graph.
     const importers = files
       .filter((f) => f.imports.some((s) => s.startsWith('@solana/')))
       .map((f) => f.path)
