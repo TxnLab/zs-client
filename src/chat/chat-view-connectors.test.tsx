@@ -503,16 +503,6 @@ describe('connector withheld states in the chat', () => {
     expect(store.getState().conversation.messages.ids).toEqual(['u1', 'a1', 'u2'])
   })
 
-  // An edit from the image viewer keeps its picture nowhere, so a retry would
-  // send its prompt as an ordinary message.
-  it('offers no Try again on a turn its messages can’t re-run', async () => {
-    const seed = refusedAfter([text('t3', 'make it red')])
-    await mount({ ...seed, error: { ...seed.error!, cantRerun: true } })
-    await screen.findAllByTestId('connector-refusal-card')
-    expect(screen.queryByTestId('connector-refusal-retry')).toBeNull()
-    expect(screen.getByTestId('connector-refusal-continue')).toBeTruthy()
-  })
-
   // The seal gate can refuse a later round, once the round that ran a lookup
   // has been paid.
   it.each([

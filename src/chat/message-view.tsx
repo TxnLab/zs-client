@@ -389,7 +389,12 @@ export const MessageView = memo(function MessageView({
   const trimmedEditDraft = editDraft.trim()
   const editDirty = trimmedEditDraft !== text.trim()
   const saveDisabled =
-    !selectionReady || isStreaming || compactionInProgress || trimmedEditDraft.length === 0
+    // Withdrawn while the editor was open: saving would drop the reply below.
+    !canEdit ||
+    !selectionReady ||
+    isStreaming ||
+    compactionInProgress ||
+    trimmedEditDraft.length === 0
   const saveEdit = useCallback(() => {
     if (saveDisabled || !onEditUserMessage) return
     if (!editDirty) {
@@ -551,6 +556,7 @@ export const MessageView = memo(function MessageView({
               onSave={saveEdit}
               onCancel={cancelEdit}
               saveDisabled={saveDisabled}
+              canEdit={canEdit}
               selectionReady={selectionReady}
               isStreaming={isStreaming}
               compactionInProgress={compactionInProgress}
@@ -1023,6 +1029,7 @@ function UserMessageEditor({
   onSave,
   onCancel,
   saveDisabled,
+  canEdit,
   selectionReady,
   isStreaming,
   compactionInProgress,
@@ -1033,6 +1040,7 @@ function UserMessageEditor({
   onSave: () => void
   onCancel: () => void
   saveDisabled: boolean
+  canEdit: boolean
   selectionReady: boolean
   isStreaming: boolean
   compactionInProgress: boolean
@@ -1052,7 +1060,9 @@ function UserMessageEditor({
       ? 'A reply is streaming. Try again in a moment.'
       : compactionInProgress
         ? 'Compaction in progress. Try again in a moment.'
-        : null
+        : !canEdit
+          ? 'This message can’t be sent again right now.'
+          : null
   // Editing should read as changing the bubble, not swapping it for a form: it
   // keeps the bubble's fill, widens to the column and takes a focus ring.
   return (

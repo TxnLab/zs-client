@@ -125,6 +125,21 @@ export function getActiveOperatorBinding(): ActiveOperatorBinding | null {
   return active
 }
 
+/** Where an image-viewer edit runs again right now (`pickRerunBinding`), or null
+ *  when nothing can. */
+export type EditRerunResolver = (requireTee: boolean) => ActiveOperatorBinding | null
+
+const NO_EDIT_RERUN: EditRerunResolver = () => null
+let editRerun = NO_EDIT_RERUN
+
+export function setEditRerunResolver(resolve: EditRerunResolver | null): void {
+  editRerun = resolve ?? NO_EDIT_RERUN
+}
+
+export function resolveEditRerun(requireTee: boolean): ActiveOperatorBinding | null {
+  return editRerun(requireTee)
+}
+
 // Module-level mirror of the full known operator set, projected onto the
 // shared `selection.Operator` descriptor. The non-React relay sites (reserve,
 // envelope inference POST, discovery probes) read this synchronously to build
@@ -146,5 +161,6 @@ export function getRelayOperators(): SelectionOperator[] {
 /** Test-only reset; production code uses `setActiveOperatorBinding(null)`. */
 export function __resetActiveOperatorBindingForTests(): void {
   active = null
+  editRerun = NO_EDIT_RERUN
   relayOperators = []
 }

@@ -27,6 +27,7 @@ import {
   conversationConnectorTrusted,
   connectorCallDecided,
   imageEditFromLightboxRequested,
+  viewerEditHeldToAttested,
   messageReceiptApplied,
   streamErrored,
   streamTerminated,
@@ -322,6 +323,18 @@ export function registerPersistenceListeners<
         { kind: 'putMessage', message },
         { kind: 'putConversation', conversation: conv },
       ]
+    },
+  })
+
+  register({
+    actionCreator: viewerEditHeldToAttested,
+    stateRead: 'post-reducer',
+    onError: 'dispatch',
+    logMessage: 'persist attested-only edit failed',
+    failureMessage: 'Failed to persist message',
+    collectOps: ({ state, payload }) => {
+      const message = state.messages.entities[payload.messageId]
+      return message ? [{ kind: 'putMessage', message }] : null
     },
   })
 

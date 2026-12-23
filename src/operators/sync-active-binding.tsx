@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 
 import {
   setActiveOperatorBinding,
+  setEditRerunResolver,
   setRelayOperators,
   type ActiveOperatorBinding,
 } from './active-binding.ts'
@@ -17,6 +18,7 @@ import { setAffordabilitySnapshot, setCatalogSnapshot } from './dispatch-candida
 import { usePrivacyEnabled } from './privacy-config.ts'
 import { resolveRepresentativeRow } from './representative-model.ts'
 import { useOnlyFavorites } from './routing-prefs.ts'
+import { pickRerunBinding } from '../chat/lightbox-edit-binding.ts'
 import { useAffordability } from '../chat/model-affordability.ts'
 import { catalogToRelayPool } from './selection-adapter.ts'
 import { ROUTE_BINDINGS, type Route } from '../router/config/routes.ts'
@@ -152,6 +154,13 @@ export function SyncActiveOperatorBinding() {
   ])
 
   useEffect(() => {
+    setEditRerunResolver((requireTee) =>
+      pickRerunBinding({ selected: sel, rows, attestedRows }, requireTee),
+    )
+    // `rows` stands for both lists, as above.
+  }, [sel.operator, sel.selectedModelId, sel.selectedRequireTee, sel.isStale, sel.modelInfo, rows])
+
+  useEffect(() => {
     // Favorites-aware by construction: every candidate below is drawn from
     // `rows` (`useUniqueModels`), which applies the same favorites only/order
     // Constraints as the dispatch path. So under "only favorites" both the exact
@@ -207,6 +216,7 @@ export function SyncActiveOperatorBinding() {
   useEffect(() => {
     return () => {
       setActiveOperatorBinding(null)
+      setEditRerunResolver(null)
       setRelayOperators([])
       setCatalogSnapshot([])
       setAutoModeMirror({

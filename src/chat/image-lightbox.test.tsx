@@ -482,11 +482,12 @@ describe('Edit composer dispatch', () => {
     const dispatched = capture.find((c) => c.type === 'conversation/imageEditFromLightboxRequested')
     const payload = dispatched!.payload as {
       conversationId: string
-      seed: { dataUrl: string; mime: string }
+      seed: { id: string; dataUrl: string; mime: string }
       binding: { modelId: string; operatorId: bigint }
       items: ResponseItem[]
     }
     expect(payload.conversationId).toBe('conv-1')
+    expect(payload.seed.id).toBe('feedbeef00000000')
     expect(payload.seed.dataUrl).toBe('data:image/png;base64,Z2Vu')
     expect(payload.binding.modelId).toBe('flux-edit')
     expect(payload.binding.operatorId).toBe(7n)
@@ -513,9 +514,10 @@ describe('Edit composer dispatch', () => {
     )
     const dispatched = capture.find((c) => c.type === 'conversation/imageEditFromLightboxRequested')
     const payload = dispatched!.payload as {
-      seed: { dataUrl: string; mime: string }
+      seed: { id: string; dataUrl: string; mime: string }
       items: ResponseItem[]
     }
+    expect(payload.seed.id).toBe('cafebabe00000000')
     expect(payload.seed.dataUrl).toBe('data:image/png;base64,YXR0')
     const text = payload.items.find((it) => it.type === 'text') as
       { type: 'text'; text: string } | undefined

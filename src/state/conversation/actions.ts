@@ -106,6 +106,7 @@ export function toChatMessage(m: Message): ChatMessage {
     compactedOut: m.compactedOut,
     compactionAnchor: m.compactionAnchor,
     ...(m.notice ? { notice: m.notice } : {}),
+    ...(m.viewerEdit ? { viewerEdit: m.viewerEdit } : {}),
   }
 }
 
@@ -221,6 +222,8 @@ export function forkConversation(
       compactedOut: m.compactedOut,
       compactionAnchor: m.compactionAnchor,
       ...(m.notice ? { notice: m.notice } : {}),
+      // Still names the picture: a fork copies items under their own ids.
+      ...(m.viewerEdit ? { viewerEdit: m.viewerEdit } : {}),
     }))
 
     try {

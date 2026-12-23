@@ -376,6 +376,7 @@ function LightboxView({
         </div>
       ) : (
         <LightboxEditComposer
+          imageId={imageId}
           dataUrl={dataUrl}
           mime={mime}
           onCancel={onCancelEdit}

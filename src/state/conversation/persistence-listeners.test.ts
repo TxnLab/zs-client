@@ -11,6 +11,7 @@ import conversationReducer, {
   conversationPinned,
   conversationUnpinned,
   imageEditFromLightboxRequested,
+  viewerEditHeldToAttested,
   messageReceiptApplied,
   sessionCleared,
   streamTerminated,
@@ -164,7 +165,7 @@ describe('persistence listeners', () => {
         imageEditFromLightboxRequested({
           prompt: 'make the sky purple',
           conversationId,
-          seed: { dataUrl: 'data:image/png;base64,AAAA', mime: 'image/png' },
+          seed: { id: 'img-1', dataUrl: 'data:image/png;base64,AAAA', mime: 'image/png' },
           binding: {
             operatorId: 1n,
             modelId: 'm',
@@ -182,8 +183,15 @@ describe('persistence listeners', () => {
         const msgs = await getMessagesForConversation(conversationId)
         expect(msgs).toHaveLength(1)
       })
-      const msgs = await getMessagesForConversation(conversationId)
+      const msgs = await loadMessagesForConversation(identityCodec(), conversationId)
       expect(msgs[0].role).toBe('user')
+      expect(msgs[0].viewerEdit).toEqual({ imageId: 'img-1', requireTee: false })
+
+      store.dispatch(viewerEditHeldToAttested({ messageId: msgs[0].id }))
+      await vi.waitFor(async () => {
+        const [prompt] = await loadMessagesForConversation(identityCodec(), conversationId)
+        expect(prompt.viewerEdit).toEqual({ imageId: 'img-1', requireTee: true })
+      })
     } finally {
       unsub()
     }

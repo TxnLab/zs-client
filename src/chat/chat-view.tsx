@@ -73,7 +73,7 @@ import {
   useWarmConnectorTools,
 } from '../connectors/use-connector-tools'
 import { guardNodeFor, useConnectorGuard } from '../connectors/use-connector-guard'
-import { extractTextContent } from '../state/conversation/response-item'
+import { extractTextContent, findImageItem } from '../state/conversation/response-item'
 import {
   forkConversation,
   submitUserMessage,
@@ -136,6 +136,7 @@ import { DevErrorBanner } from './dev/error-tools'
 import { useComposerDraft } from './use-composer-draft'
 import { useAffordability } from './model-affordability'
 import { resolveFundingRequired } from './funding-gate'
+import { pickRerunBinding } from './lightbox-edit-binding'
 import { resolveFreeQuotaApplies } from './free-quota-applies'
 import { EMPTY_BUILTIN_TOOLS } from '../operators/catalog'
 import { resolveRepresentativeRow } from '../operators/representative-model'
@@ -1190,6 +1191,30 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
     [contextLimitReached, handleArrowKey, send],
   )
 
+  // Whether an image-viewer edit can run again, by whether it was attested-only.
+  const editRerun = useMemo(() => {
+    const view = {
+      selected: sel,
+      rows: uniqueModels.rows,
+      attestedRows: uniqueModels.attestedRows,
+    }
+    return {
+      open: pickRerunBinding(view, false) !== null,
+      attested: pickRerunBinding(view, true) !== null,
+    }
+  }, [sel, uniqueModels.rows, uniqueModels.attestedRows])
+  // Running a turn again drops its reply and everything after it before anything
+  // is sent. For an edit nothing can run, that would trade a picture the user
+  // paid for against an error, so it isn't offered (nor is the viewer's Edit).
+  const canRerun = (prompt: ChatMessage): boolean => {
+    const edit = prompt.viewerEdit
+    if (edit === undefined) return true
+    return (
+      (edit.requireTee ? editRerun.attested : editRerun.open) &&
+      findImageItem(allMessages, edit.imageId) !== null
+    )
+  }
+
   // Pre-compute the compacted-out messages each anchor "covers" — the
   // chronological range between the previous anchor (exclusive) and
   // this anchor (exclusive). Memoised on the full message list so the
@@ -1628,11 +1653,13 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
                   // the prefix from the store by message id). `break` on the
                   // FIRST user message regardless of its text: the rule is
                   // "the nearest prior user turn is non-empty", not "some
-                  // earlier one was".
-                  let hasPriorUserText = false
+                  // earlier one was". An image-viewer edit has its own rule
+                  // on top (`canRerun`).
+                  let promptCanRerun = false
                   for (let i = idx - 1; i >= 0; i--) {
                     if (messages[i].role === 'user') {
-                      hasPriorUserText = extractTextContent(messages[i].items).length > 0
+                      promptCanRerun =
+                        extractTextContent(messages[i].items).length > 0 && canRerun(messages[i])
                       break
                     }
                   }
@@ -1644,7 +1671,7 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
                     m.terminalReason !== null &&
                     RETRY_REASONS.has(m.terminalReason) &&
                     !isSuperseded &&
-                    hasPriorUserText
+                    promptCanRerun
                   // Regenerate is allowed on any terminated assistant turn
                   // that isn't part of a compaction rollup. Clicking it on
                   // an earlier turn truncates downstream messages and
@@ -1654,7 +1681,7 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
                     !m.compactedOut &&
                     !m.compactionAnchor &&
                     m.terminalReason !== null &&
-                    hasPriorUserText
+                    promptCanRerun
                   // "Ask again" on a connector line regenerates the turn. It
                   // also reaches a turn a lock or logout cut off: that one
                   // never recorded an end, so it has no footer to regenerate
@@ -1666,7 +1693,7 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
                       !m.compactionAnchor &&
                       m.terminalReason === null &&
                       m.id !== streamingMessageId &&
-                      hasPriorUserText)
+                      promptCanRerun)
                   // Fork mirrors Regenerate's exclusions (assistant, terminated,
                   // not part of a compaction rollup) but needs no prior user
                   // turn — it copies the whole prefix regardless. The streaming
@@ -1686,7 +1713,8 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
                     !m.compactedOut &&
                     !m.compactionAnchor &&
                     !isStreaming &&
-                    !compactionInProgress
+                    !compactionInProgress &&
+                    canRerun(m)
                   const isThisStreaming = m.role === 'assistant' && m.id === streamingMessageId
                   const isMostRecentTerminalAssistant =
                     m.role === 'assistant' &&
@@ -1803,11 +1831,7 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
                   pending={connectorRefusalPending}
                   // It got as far as a lookup, so a round before this one was paid.
                   midTurn={(refusedTurn?.items.length ?? 0) > 0}
-                  onRetry={
-                    currentConversationId !== null && error?.cantRerun !== true
-                      ? onRetryRefusal
-                      : null
-                  }
+                  onRetry={currentConversationId !== null ? onRetryRefusal : null}
                   onContinue={onContinueInNewChat}
                 />
               </Suspense>

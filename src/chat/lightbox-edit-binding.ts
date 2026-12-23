@@ -10,6 +10,7 @@ import type { ActiveOperatorBinding } from '../operators/active-binding'
 import { bindingProducesImageEdit } from '../operators/auto-mode-binding'
 import {
   compareUniqueModelRows,
+  rowServesWireId,
   type SelectedModelView,
   type UniqueModelRow,
 } from '../operators/catalog'
@@ -161,4 +162,30 @@ export function pickEditBinding(args: {
     servesImageEdit: info?.servesImageEdit ?? false,
     requireTee,
   }
+}
+
+/** The binding an edit made earlier runs again on: where a new one would go,
+ *  still held to attested nodes if the first was (`requireTee`). */
+export function pickRerunBinding(
+  args: Parameters<typeof pickEditBinding>[0],
+  requireTee: boolean,
+): ActiveOperatorBinding | null {
+  const { selected, attestedRows = [] } = args
+  if (!requireTee || effectiveRequireTee({ requireTee: selected.selectedRequireTee })) {
+    return pickEditBinding(args)
+  }
+  // Nothing has held the selected node to being attested, so it can't be the
+  // pick: without an operator, only the attested pool is considered. The
+  // selected model still comes first when an attested node serves it.
+  const pick = (pool: readonly UniqueModelRow[]) =>
+    pickEditBinding({
+      ...args,
+      selected: { ...selected, operator: null, selectedRequireTee: true },
+      attestedRows: pool,
+    })
+  const wanted = selected.selectedModelId
+  return (
+    pick(attestedRows.filter((r) => wanted !== null && rowServesWireId(r, wanted))) ??
+    pick(attestedRows)
+  )
 }

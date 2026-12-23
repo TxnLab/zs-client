@@ -324,6 +324,20 @@ export function extractInlineReasoning(text: string): string {
     .join('\n\n')
 }
 
+/** The picture with this id anywhere in a chat. Pass every message, compacted
+ *  ones included: folding a turn into a summary keeps its pictures. */
+export function findImageItem(
+  messages: readonly { items: readonly ResponseItem[] }[],
+  id: string,
+): ImageItem | null {
+  for (const m of messages) {
+    for (const it of m.items) {
+      if (it.type === 'image' && it.id === id) return it
+    }
+  }
+  return null
+}
+
 // Joined with a paragraph break, not `''`: a tool round splits one reply into
 // TextItems before and after the call, and a bare join glues the words at the
 // seam together.
