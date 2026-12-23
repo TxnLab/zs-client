@@ -1463,6 +1463,19 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
     import.meta.env.VITE_ZS_CONNECTORS === '1' &&
     (error?.code === 'connector_attested_required' || connectorRefusalPending) &&
     (showInlineErrorTile || errorOverrideForLastTurn !== null)
+  // The refused turn is usually seated, so trying again replaces it.
+  const refusedTurn = hasSeatedFailedAssistant ? messages[lastAssistantIdx] : null
+  const onRetryRefusal = () => {
+    if (currentConversationId === null) return
+    dispatch(
+      refusedTurn !== null
+        ? assistantMessageRegenerated({
+            messageId: refusedTurn.id,
+            conversationId: currentConversationId,
+          })
+        : assistantTurnRetried({ conversationId: currentConversationId }),
+    )
+  }
   const onContinueInNewChat = useCallback(() => {
     // The unsent message goes along; the connector history doesn't.
     if (lastUserText !== null) setNewChatDraft(lastUserText)
@@ -1788,10 +1801,11 @@ export function Chat({ emptyState = false, conversationId }: ChatProps = {}) {
                 <ConnectorRefusalCard
                   privateNodeAvailable={connectorGuard.privateNodeAvailable}
                   pending={connectorRefusalPending}
+                  // It got as far as a lookup, so a round before this one was paid.
+                  midTurn={(refusedTurn?.items.length ?? 0) > 0}
                   onRetry={
-                    currentConversationId !== null
-                      ? () =>
-                          dispatch(assistantTurnRetried({ conversationId: currentConversationId }))
+                    currentConversationId !== null && error?.cantRerun !== true
+                      ? onRetryRefusal
                       : null
                   }
                   onContinue={onContinueInNewChat}

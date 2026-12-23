@@ -20,6 +20,7 @@ export interface TeeVerdictFixture {
   tcbStatus?: string
   upstreamAppraised?: true
   upstreamCarveOuts?: string[]
+  sealedToModelEnclaves?: true
 }
 
 /**
@@ -38,6 +39,9 @@ export function teeVerdict(over: TeeVerdictFixture = {}): Verdict {
     ...(over.attestedModelIds !== undefined && { attestedModelIds: over.attestedModelIds }),
     ...(over.upstreamAppraised !== undefined && { upstreamAppraised: over.upstreamAppraised }),
     ...(over.upstreamCarveOuts !== undefined && { upstreamCarveOuts: over.upstreamCarveOuts }),
+    ...(over.sealedToModelEnclaves !== undefined && {
+      sealedToModelEnclaves: over.sealedToModelEnclaves,
+    }),
     detail: {
       ...((pass || over.checks !== undefined) && {
         measurementChecks: {

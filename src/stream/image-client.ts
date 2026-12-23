@@ -87,6 +87,8 @@ interface ImageRequestSpec {
   body: string | Uint8Array
   contentType?: string
   label: string
+  /** Asked about each node before anything is sealed to it (Request.admitNode). */
+  admitNode?: Request['admitNode']
 }
 
 interface ImageFrame {
@@ -152,6 +154,7 @@ export async function runImageRequest(
     ...(spec.contentType !== undefined ? { contentType: spec.contentType } : {}),
     requireTee: common.requireTee,
     relay: isPrivacyEnabled() ? 'required' : 'off',
+    ...(spec.admitNode !== undefined ? { admitNode: spec.admitNode } : {}),
   }
   const stream = zs.client.stream(request, common.signal)
   let streaming = false

@@ -286,6 +286,19 @@ const REFUSAL = {
   copy: 'This chat can only continue on an attested node.',
 }
 
+/** A chat that used a connector, then a turn refused while its node's key was unchecked. */
+function refusedAfter(items: ResponseItem[], answered: ResponseItem[] = []) {
+  return state(
+    [
+      { id: 'u1', role: 'user', items: [text('t1', 'q')] },
+      { id: 'a1', role: 'assistant', items: [connectorCall('c1'), text('t2', 'ENG-1')] },
+      { id: 'u2', role: 'user', items },
+      { id: 'a2', role: 'assistant', items: answered, terminalReason: 'upstream-errored' },
+    ],
+    { ...REFUSAL, code: 'connector_attestation_pending' },
+  )
+}
+
 beforeEach(() => {
   // Again per test: the setup file's beforeEach scrubs it back off.
   vi.stubEnv('VITE_ZS_CONNECTORS', '1')
@@ -470,11 +483,45 @@ describe('connector withheld states in the chat', () => {
     const card = (await screen.findAllByTestId('connector-refusal-card'))[0]
     expect(card.textContent).toContain("this node's key hasn't been checked yet")
     expect(card.textContent).not.toContain("isn't attested")
+    expect(card.textContent).toContain('Nothing was sent or charged.')
     expect(screen.queryByTestId('inline-error-tile')).toBeNull()
     await act(async () => {
       fireEvent.click(screen.getByTestId('connector-refusal-retry'))
     })
     expect(store.getState().conversation.error).toBeNull()
+  })
+
+  // How a refused turn is really left: seated, empty and failed. The retry has
+  // to replace it, or nothing re-runs.
+  it('replaces the seated refused turn on Try again', async () => {
+    const store = await mount(refusedAfter([text('t3', 'draft an update')]))
+    await screen.findAllByTestId('connector-refusal-card')
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('connector-refusal-retry'))
+    })
+    expect(store.getState().conversation.error).toBeNull()
+    expect(store.getState().conversation.messages.ids).toEqual(['u1', 'a1', 'u2'])
+  })
+
+  // An edit from the image viewer keeps its picture nowhere, so a retry would
+  // send its prompt as an ordinary message.
+  it('offers no Try again on a turn its messages can’t re-run', async () => {
+    const seed = refusedAfter([text('t3', 'make it red')])
+    await mount({ ...seed, error: { ...seed.error!, cantRerun: true } })
+    await screen.findAllByTestId('connector-refusal-card')
+    expect(screen.queryByTestId('connector-refusal-retry')).toBeNull()
+    expect(screen.getByTestId('connector-refusal-continue')).toBeTruthy()
+  })
+
+  // The seal gate can refuse a later round, once the round that ran a lookup
+  // has been paid.
+  it.each([
+    ['nothing', [], 'Nothing was sent or charged.'],
+    ['nothing more', [connectorCall('c2')], 'Nothing more was sent or charged.'],
+  ])('says %s was charged, by what the refused turn holds', async (_label, answered, charge) => {
+    await mount(refusedAfter([text('t3', 'draft an update')], answered))
+    const card = (await screen.findAllByTestId('connector-refusal-card'))[0]
+    expect(card.textContent).toContain(`${charge} Try again in a moment.`)
   })
 
   it('offers no Try again on the judged refusal', async () => {

@@ -488,8 +488,7 @@ describe('the tainted refusal copy', () => {
   it('names the attested rule and says nothing was sent or charged', () => {
     expect(TAINTED_REFUSAL_COPY).toBe(
       'This chat can only continue on an attested node. It used connectors, which are set to ' +
-        "attested nodes only, so it isn't sent to a node that isn't attested. Nothing was sent " +
-        'or charged.',
+        "attested nodes only, and this node doesn't qualify. Nothing was sent or charged.",
     )
   })
 })
@@ -637,11 +636,11 @@ describe('the model-side status lines', () => {
   it('say the attested-mode pauses in the rev 3 wording', () => {
     expect(CONNECTOR_STATUS_LINES.privateNoNode).toBe(
       "The user's connectors are paused: the user allows them only on attested nodes, and none " +
-        'is available right now.',
+        'can run them right now.',
     )
     expect(CONNECTOR_STATUS_LINES.privateOtherNode).toBe(
       "The user's connectors are paused: the user allows them only on attested nodes, and this " +
-        "node isn't attested.",
+        "node doesn't qualify.",
     )
   })
 

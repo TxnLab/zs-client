@@ -2208,7 +2208,7 @@ function cutOffLabel(reason: string): string {
     return 'No answer: the model kept looking things up'
   }
   if (import.meta.env.VITE_ZS_CONNECTORS === '1' && reason === 'connector-resume-refused') {
-    return "Stopped: this node's key isn't attested"
+    return "Stopped: this node didn't pass the connector check"
   }
   // Not designed yet: the filter's own copy stands as the label.
   if (reason === 'content_filter') return incompleteNoticeCopy(reason)
@@ -2281,7 +2281,7 @@ function incompleteNoticeCopy(reason: string): string {
   // turned on meanwhile): nothing was sent, so nothing more was charged.
   // Regenerate routes afresh, to an attested node or the usual refusal.
   if (import.meta.env.VITE_ZS_CONNECTORS === '1' && reason === 'connector-resume-refused') {
-    return "Couldn't continue: this node's key isn't attested. Nothing more was sent or charged. Regenerate to try again."
+    return "Couldn't continue: this reply's connector content can only go to an attested node, and this node's current key hasn't passed the check. Nothing more was sent or charged. Regenerate to try again."
   }
   if (import.meta.env.VITE_ZS_CONNECTORS === '1' && reason === 'connector-unanswered') {
     return 'The model kept looking things up in a connected app without returning an answer. Regenerate to try again.'

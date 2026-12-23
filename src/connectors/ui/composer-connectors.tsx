@@ -401,6 +401,7 @@ export function ConnectorsThreadLine({ onNewChat }: { onNewChat: () => void }) {
 export function ConnectorRefusalCard({
   privateNodeAvailable,
   pending = false,
+  midTurn = false,
   onRetry = null,
   onContinue,
 }: {
@@ -408,6 +409,8 @@ export function ConnectorRefusalCard({
   privateNodeAvailable: boolean
   /** Refused because the node's key hadn't been checked yet, not judged. */
   pending?: boolean
+  /** Refused after an earlier round of the same turn was sent and paid. */
+  midTurn?: boolean
   onRetry?: (() => void) | null
   onContinue: () => void
 }) {
@@ -435,7 +438,11 @@ export function ConnectorRefusalCard({
               ? ATTESTED_MODE_COPY.refusalPending
               : privateNodeAvailable
                 ? ATTESTED_MODE_COPY.refusalOtherNode
-                : ATTESTED_MODE_COPY.refusalNoNode}
+                : ATTESTED_MODE_COPY.refusalNoNode}{' '}
+            {midTurn
+              ? ATTESTED_MODE_COPY.refusalNoMoreCharged
+              : ATTESTED_MODE_COPY.refusalUncharged}
+            {pending ? ` ${ATTESTED_MODE_COPY.refusalTryAgain}` : null}
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">

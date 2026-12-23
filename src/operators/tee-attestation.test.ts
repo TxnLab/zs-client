@@ -52,6 +52,7 @@ function filed(v: Verdict = verdict()): TEEStatus {
     ...(v.attestedModelIds !== undefined && { attestedModelIds: v.attestedModelIds }),
     ...(v.upstreamCarveOuts !== undefined && { upstreamCarveOuts: v.upstreamCarveOuts }),
     ...(v.upstreamAppraised === true && { upstreamAppraised: true as const }),
+    ...(v.sealedToModelEnclaves === true && { sealedToModelEnclaves: true as const }),
     ...(v.detail !== undefined && { detail: v.detail }),
   })
 }
@@ -898,6 +899,59 @@ describe('the connector verdict', () => {
     )
   })
 
+  describe('a Tinfoil gateway', () => {
+    // Live node 1/4's posture on 2026-12-22.
+    const GATEWAY = {
+      plaintext_terminates: 'named_upstream',
+      upstream_base_url: 'https://inference-gateway.tinfoil.sh/v1',
+      upstream_attested: true,
+    }
+    const sealed = (over: Parameters<typeof verdict>[0] = {}) =>
+      checked(
+        verdict({
+          posture: GATEWAY,
+          upstreamAppraised: true,
+          sealedToModelEnclaves: true,
+          ...over,
+        }),
+      )
+
+    it('qualifies when the node sealed to the model enclaves it checked', () => {
+      expect(teeConnectorVerdict(sealed())).toBe('attested-passthrough')
+    })
+
+    // An appraisal alone doesn't say the prompt was sealed past the gateway,
+    // and a retention claim is xAI's kind of evidence.
+    it('refuses it on any other evidence', () => {
+      const appraisedOnly = verdict({ posture: GATEWAY, upstreamAppraised: true })
+      expect(teeConnectorVerdict(checked(appraisedOnly))).toBe('not-attested')
+      const retentionOnly = verdict({ posture: { ...GATEWAY, zero_retention: true } })
+      expect(teeConnectorVerdict(checked(retentionOnly))).toBe('not-attested')
+    })
+
+    it('refuses an appraisal that waived a rule, or that the measurements did not back', () => {
+      expect(teeConnectorVerdict(sealed({ upstreamCarveOuts: ['debug'] }))).toBe('not-attested')
+      expect(teeConnectorVerdict(sealed({ checks: { composeRelease: false } }))).toBe(
+        'not-attested',
+      )
+    })
+
+    it('refuses a node that sends image prompts elsewhere', () => {
+      const posture = { ...GATEWAY, image_upstream_base_url: 'https://api.x.ai/v1' }
+      expect(teeConnectorVerdict(sealed({ posture }))).toBe('not-attested')
+    })
+
+    it.each([
+      ['a lookalike', 'https://inference-gateway.tinfoil.sh.attacker.example/v1'],
+      ['xAI', 'https://api.x.ai/v1'],
+      ['plain http', 'http://inference-gateway.tinfoil.sh/v1'],
+    ])('refuses a sealing upstream that is %s', (_label, upstream_base_url) => {
+      expect(teeConnectorVerdict(sealed({ posture: { ...GATEWAY, upstream_base_url } }))).toBe(
+        'not-attested',
+      )
+    })
+  })
+
   // The card names one host, and the image tool's prompt can carry connector
   // content, so images have to go to that host too.
   it('qualifies when images go to the same named upstream as text', () => {
@@ -1272,6 +1326,7 @@ describe('the connector verdict', () => {
 
       it('names what each host was admitted on', () => {
         expect(passthroughBasis('inference.tinfoil.sh')).toBe('appraised')
+        expect(passthroughBasis('inference-gateway.tinfoil.sh')).toBe('model-enclave')
         expect(passthroughBasis('api.x.ai')).toBe('zero-retention')
         expect(passthroughBasis('api.redpill.ai')).toBeNull()
       })
