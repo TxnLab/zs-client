@@ -3,12 +3,11 @@
  * this module is only ever reached through the dynamic `import()` in
  * `unifold-card.tsx`.
  *
- * That boundary is load-bearing. The SDK drags in `@solana/web3.js` (a
- * required, non-optional peer) for roughly 700 KB of JS that the card lane
- * alone needs. A *static* import anywhere in the chat graph — even one buried
- * under a `React.lazy` — makes Rollup hoist the whole chunk into chat-view's
- * eager dependencies, and every chat visit pays for it. Keep the SDK imports
- * here; keep this file out of every static import graph.
+ * That boundary is load-bearing. The SDK is roughly 1 MB of JS that the card
+ * lane alone needs. A *static* import anywhere in the chat graph — even one
+ * buried under a `React.lazy` — makes Rollup hoist the whole chunk into
+ * chat-view's eager dependencies, and every chat visit pays for it. Keep the
+ * SDK imports here; keep this file out of every static import graph.
  *
  * `vite.config.ts` also lists the SDK under `optimizeDeps.include`: a lazy
  * main-thread dynamic import isn't crawled at dev-server start, and a

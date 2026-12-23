@@ -147,6 +147,9 @@
       "seroval-plugins@<1.6.8": "~1.6.8",
       "tslib": "2.8.1",
       "ws@>=8.0.0 <8.23.0": "^8.23.3"
+    },
+    "patchedDependencies": {
+      "@unifold/connect-react@0.1.82": "patches/@unifold__connect-react@0.1.82.patch"
     }
   },
   "lint-staged": {
