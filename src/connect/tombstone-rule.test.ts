@@ -65,6 +65,8 @@ function params(over: Over): algosdk.SuggestedParams {
 // Written out, as the rule writes it: `r` and the key.
 const boxNameOf = (key: Uint8Array) => Uint8Array.of(0x72, ...key)
 const ownBox = (): algosdk.BoxReference => ({ appIndex: 0, name: boxNameOf(TOMBSTONE_KEY) })
+const empty = (count: number): algosdk.BoxReference[] =>
+  Array.from({ length: count }, () => ({ appIndex: 0, name: new Uint8Array() }))
 
 /** The payment main makes ahead of the call: its ABI `pay` argument. */
 function mbrPayment(over: Over): algosdk.Transaction {
@@ -126,7 +128,7 @@ function handBuilt(over: Over = {}): Uint8Array {
     sender: over.sender ?? TOMBSTONE,
     suggestedParams: params(over),
     onComplete: over.onComplete,
-    boxes: over.access ? undefined : (over.boxes ?? [ownBox()]),
+    boxes: over.access ? undefined : (over.boxes ?? [ownBox(), ...empty(4)]),
     access: over.access,
     appAccounts: over.appAccounts,
     appForeignApps: over.appForeignApps,
@@ -149,7 +151,7 @@ function raw(fields: { appArgs?: Uint8Array[]; grouped?: boolean } = {}): Uint8A
     sender: TOMBSTONE,
     appIndex: APP_ID,
     appArgs: fields.appArgs ?? [Uint8Array.from(SELECTOR)],
-    boxes: [ownBox()],
+    boxes: [ownBox(), ...empty(4)],
     suggestedParams: params({}),
   })
   if (fields.grouped === false) return txn.bytesToSign()
@@ -187,6 +189,25 @@ describe('the setTombstone selector', () => {
     expect(message.slice(at + 2, at + 35)).toEqual(boxNameOf(TOMBSTONE_KEY))
     expect(tombstoneBoxKey(TOMBSTONE)).toEqual(boxNameOf(TOMBSTONE_KEY))
     expect(allowed(message)).toBe(true)
+  })
+
+  // The SDK's number, which the rule writes by hand too: a release that
+  // changes it fails here rather than when someone switches an app off.
+  it('is followed by four empty box references', () => {
+    const message = call()
+    expect(message[indexAfterKey(message, 'apbx')]).toBe(0x95)
+    const at = indexAfterKey(message, 'n') + 35
+    expect(Array.from(message.slice(at, at + 9))).toEqual([
+      0x80,
+      0x80,
+      0x80,
+      0x80,
+      0xa4,
+      0x61,
+      0x70,
+      0x69,
+      0x64, // four empty maps, then `apid`
+    ])
   })
 })
 
@@ -399,19 +420,30 @@ describe('tombstoneSetAllowed refuses', () => {
     ['an app reference', { appForeignApps: [OTHER_APP_ID] }],
     ['an asset reference', { appForeignAssets: [31_566_704n] }],
     ['no box reference', { boxes: [] }],
-    ['two box references', { boxes: [ownBox(), ownBox()] }],
-    ['a second box', { boxes: [ownBox(), { appIndex: 0, name: boxNameOf(OTHER_KEY) }] }],
-    ['another key’s box', { boxes: [{ appIndex: 0, name: boxNameOf(OTHER_KEY) }] }],
+    ['the box with no empty reference after it', { boxes: [ownBox()] }],
+    ['an empty reference too few', { boxes: [ownBox(), ...empty(3)] }],
+    ['an empty reference too many', { boxes: [ownBox(), ...empty(5)] }],
+    ['only empty references', { boxes: empty(5) }],
+    ['the box after the empty references', { boxes: [...empty(4), ownBox()] }],
+    ['the box twice', { boxes: [ownBox(), ownBox(), ...empty(3)] }],
+    [
+      'a second box in an empty reference’s place',
+      { boxes: [ownBox(), ...empty(3), { appIndex: 0, name: boxNameOf(OTHER_KEY) }] },
+    ],
+    ['another key’s box', { boxes: [{ appIndex: 0, name: boxNameOf(OTHER_KEY) }, ...empty(4)] }],
     [
       'the box name under another prefix',
-      { boxes: [{ appIndex: 0, name: Uint8Array.from([0x52, ...TOMBSTONE_KEY]) }] },
+      { boxes: [{ appIndex: 0, name: Uint8Array.from([0x52, ...TOMBSTONE_KEY]) }, ...empty(4)] },
     ],
-    ['the key alone as the box name', { boxes: [{ appIndex: 0, name: TOMBSTONE_KEY }] }],
+    [
+      'the key alone as the box name',
+      { boxes: [{ appIndex: 0, name: TOMBSTONE_KEY }, ...empty(4)] },
+    ],
     [
       'the box on another app, by index',
       {
         appForeignApps: [OTHER_APP_ID],
-        boxes: [{ appIndex: OTHER_APP_ID, name: boxNameOf(TOMBSTONE_KEY) }],
+        boxes: [{ appIndex: OTHER_APP_ID, name: boxNameOf(TOMBSTONE_KEY) }, ...empty(4)],
       },
     ],
     // The same reference in the access-list form (`al`) in place of `apbx`.
@@ -419,7 +451,7 @@ describe('tombstoneSetAllowed refuses', () => {
     ['a sender that is not the tombstone key', { sender: OTHER }],
     [
       'another key’s call for its own box',
-      { sender: OTHER, boxes: [{ appIndex: 0, name: boxNameOf(OTHER_KEY) }] },
+      { sender: OTHER, boxes: [{ appIndex: 0, name: boxNameOf(OTHER_KEY) }, ...empty(4)] },
     ],
     ['the call on another network', { genesisID: 'testnet-v1.0', genesisHash: TESTNET_HASH }],
     ['another network’s hash under mainnet’s id', { genesisHash: TESTNET_HASH }],
@@ -436,11 +468,33 @@ describe('tombstoneSetAllowed refuses', () => {
   it('a box reference with an index', () => {
     const message = call({
       appForeignApps: [OTHER_APP_ID],
-      boxes: [{ appIndex: OTHER_APP_ID, name: boxNameOf(TOMBSTONE_KEY) }],
+      boxes: [{ appIndex: OTHER_APP_ID, name: boxNameOf(TOMBSTONE_KEY) }, ...empty(4)],
     })
     const at = indexAfterKey(message, 'apbx')
-    expect(Array.from(message.slice(at, at + 4))).toEqual([0x91, 0x82, 0xa1, 0x69]) // { i, n }
+    expect(Array.from(message.slice(at, at + 4))).toEqual([0x95, 0x82, 0xa1, 0x69]) // { i, n }
     expect(allowed(message)).toBe(false)
+  })
+
+  // algosdk writes an index only beside an app reference, and the rule refuses
+  // that reference's own key before it reads the boxes. So the index is
+  // written in by hand, `{ i: 1 }`, and nothing else differs.
+  it.each([
+    ['the key’s own box', (m: Uint8Array) => indexAfterKey(m, 'apbx') + 1, 0x81],
+    ['the first empty reference', (m: Uint8Array) => indexAfterKey(m, 'n') + 35, 0x80],
+    ['the last empty reference', (m: Uint8Array) => indexAfterKey(m, 'n') + 38, 0x80],
+  ])('an app index in %s, and nothing else changed', (_name, offset, header) => {
+    const message = call()
+    const at = offset(message)
+    expect(message[at]).toBe(header)
+    const indexed = new Uint8Array([
+      ...message.slice(0, at),
+      header + 1,
+      0xa1,
+      0x69,
+      0x01,
+      ...message.slice(at + 1),
+    ])
+    expect(allowed(indexed)).toBe(false)
   })
 
   it('a second app arg', () => {

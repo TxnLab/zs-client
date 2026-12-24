@@ -581,9 +581,10 @@ export async function composeSettle(args: SettleArgs): Promise<ComposedSettle> {
   //
   // Unlike the Go composers this omits the revenue-ring gap term: sizing it
   // needs the node + operator boxes' bucketsLastDay, and this fallback path has
-  // no cheap way to read them. A payer-driven standalone settle against an
-  // operator idle for several days therefore reverts for want of fee, as it
-  // always has; the operator's own watchdog then settles it correctly.
+  // no cheap way to read them. A payer-driven standalone settle that is the
+  // node's first of a UTC day, or its first after several idle ones, can
+  // therefore revert for want of fee; the operator's own watchdog then settles
+  // it correctly.
   const fee = minFee * (2n + settleInnerCount(args.amountCharged, args.maxPrice))
   const { treasury: treasuryAddr, usdcAssetId } = await resolveEscrowGlobals()
 

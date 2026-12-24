@@ -2,7 +2,7 @@
 // The dev script's pure parts (scripts/connect-revoke.ts): the command line,
 // which generation it acts on, the check every group passes before anything
 // signs it, and what it prints before asking. No network.
-import { DEPOSIT_OPT_IN_MBR } from '@txnlab/zerosignal'
+import { DEPOSIT_OPT_IN_MBR, withReadBudget } from '@txnlab/zerosignal'
 import algosdk from 'algosdk'
 import { describe, expect, it } from 'vitest'
 
@@ -502,7 +502,7 @@ describe('assertOwnAccounts', () => {
         appIndex: ESCROW,
         onComplete: algosdk.OnApplicationComplete.NoOpOC,
         appArgs: [SET_TOMBSTONE.getSelector()],
-        boxes: [{ appIndex: 0, name: TOMBSTONE_BOX }],
+        boxes: withReadBudget([TOMBSTONE_BOX]),
         suggestedParams: sp,
         ...over,
       })
@@ -626,6 +626,37 @@ describe('assertOwnAccounts', () => {
             ],
           }),
         ],
+        /its one box/,
+      ],
+      [
+        'the call with another box after the empty references',
+        () => [
+          recordPay(),
+          setCall({
+            boxes: [
+              ...withReadBudget([TOMBSTONE_BOX]),
+              { appIndex: 0, name: Uint8Array.from([0x72, ...new Uint8Array(32).fill(9)]) },
+            ],
+          }),
+        ],
+        /its one box/,
+      ],
+      [
+        'the call with an empty reference on another app',
+        () => [
+          recordPay(),
+          setCall({
+            boxes: [
+              { appIndex: 0, name: TOMBSTONE_BOX },
+              { appIndex: 1n, name: new Uint8Array() },
+            ],
+          }),
+        ],
+        /its one box/,
+      ],
+      [
+        'the call with only empty references',
+        () => [recordPay(), setCall({ boxes: withReadBudget() })],
         /its one box/,
       ],
       [
