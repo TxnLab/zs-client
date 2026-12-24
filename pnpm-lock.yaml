@@ -87,11 +87,11 @@ importers:
         specifier: 1.1.0
         version: 1.1.0(algosdk@3.6.0)
       '@txnlab/zerosignal':
-        specifier: 0.29.0
-        version: 0.29.0(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)
+        specifier: 0.29.1
+        version: 0.29.1(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)
       '@txnlab/zs-proto':
-        specifier: 0.29.0
-        version: 0.29.0
+        specifier: 0.29.1
+        version: 0.29.1
       '@unifold/connect-react':
         specifier: 0.1.82
         version: 0.1.82(patch_hash=7fbddd1d813d66e34f1a34ad29944afcf159bb0cd99b1f03631d5bd31d1b84bb)(@solana/web3.js@1.98.4(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(@stripe/crypto@1.1.1(@stripe/stripe-js@1.54.2))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -3615,8 +3615,8 @@ packages:
     peerDependencies:
       algosdk: ^3.0.0
 
-  '@txnlab/zerosignal@0.29.0':
-    resolution: {integrity: sha512-lkrtWeaHJtaYKOeI0SritL/ZeccRcKZJQvj9JtZcEYaBFMoesIg/U2Lg8Fss1Ys7GvSa1jhGwOl52xTj8C6R3g==}
+  '@txnlab/zerosignal@0.29.1':
+    resolution: {integrity: sha512-+mV6DKXsJXTKhgvmC1EI5EiqUbt+EVHcDSvGAcYUpU1NQtrK2H4cSbc5tC46bEEd0VvfHQ4r9eXMlZZJqqMeqg==}
     engines: {node: '>=20.19'}
     hasBin: true
     peerDependencies:
@@ -3632,8 +3632,8 @@ packages:
       '@scure/bip39':
         optional: true
 
-  '@txnlab/zs-proto@0.29.0':
-    resolution: {integrity: sha512-vs6H34oBbSN5T7PgHfI4G8dmskXPJtVyqaLj5oEH5YzpSPjKkk3LkRB7xa2t4O0F/mFb1swj4gGPDy513OSZuw==}
+  '@txnlab/zs-proto@0.29.1':
+    resolution: {integrity: sha512-aWjWQQiIIMbcFQoC65urS3PcrUJTr3+9J7Hh54SVZNtwQmIpmamzGuZl2LUHZ9b3usECiB55YibHXsfooyrnxg==}
     engines: {node: '>=20.19'}
 
   '@tybys/wasm-util@0.10.3':
@@ -11917,13 +11917,13 @@ snapshots:
       '@hey-api/client-fetch': 0.8.4
       algosdk: 3.6.0
 
-  '@txnlab/zerosignal@0.29.0(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)':
+  '@txnlab/zerosignal@0.29.1(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)':
     dependencies:
       '@noble/ed25519': 2.1.0
       '@noble/hashes': 2.2.0
       '@phala/dcap-qvl': 0.6.1
       '@scure/base': 2.2.0
-      '@txnlab/zs-proto': 0.29.0
+      '@txnlab/zs-proto': 0.29.1
       algosdk: 3.6.0
       undici: 7.30.2
     optionalDependencies:
@@ -11933,7 +11933,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@txnlab/zs-proto@0.29.0':
+  '@txnlab/zs-proto@0.29.1':
     dependencies:
       '@cloudflare/blindrsa-ts': 0.4.6
       '@noble/ciphers': 2.2.0
