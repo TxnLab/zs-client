@@ -87,11 +87,11 @@ importers:
         specifier: 1.1.0
         version: 1.1.0(algosdk@3.6.0)
       '@txnlab/zerosignal':
-        specifier: 0.29.1
-        version: 0.29.1(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)
+        specifier: 0.30.0
+        version: 0.30.0(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)
       '@txnlab/zs-proto':
-        specifier: 0.29.1
-        version: 0.29.1
+        specifier: 0.30.0
+        version: 0.30.0
       '@unifold/connect-react':
         specifier: 0.1.82
         version: 0.1.82(patch_hash=7fbddd1d813d66e34f1a34ad29944afcf159bb0cd99b1f03631d5bd31d1b84bb)(@solana/web3.js@1.98.4(bufferutil@4.1.0)(typescript@5.9.3)(utf-8-validate@6.0.6))(@stripe/crypto@1.1.1(@stripe/stripe-js@1.54.2))(@types/react-dom@19.3.0(@types/react@19.3.4))(@types/react@19.3.4)(react-dom@19.2.5(react@19.2.5))(react@19.2.5)
@@ -3615,8 +3615,8 @@ packages:
     peerDependencies:
       algosdk: ^3.0.0
 
-  '@txnlab/zerosignal@0.29.1':
-    resolution: {integrity: sha512-+mV6DKXsJXTKhgvmC1EI5EiqUbt+EVHcDSvGAcYUpU1NQtrK2H4cSbc5tC46bEEd0VvfHQ4r9eXMlZZJqqMeqg==}
+  '@txnlab/zerosignal@0.30.0':
+    resolution: {integrity: sha512-zsA2fuFDz9IJB/lndZWQJdWQhYy/jBn+sjPrlEpkr7v+0rc4JdQL6+Ba06mAOEHZKXYnktrrZZg07gxZWxvlwQ==}
     engines: {node: '>=20.19'}
     hasBin: true
     peerDependencies:
@@ -3632,8 +3632,8 @@ packages:
       '@scure/bip39':
         optional: true
 
-  '@txnlab/zs-proto@0.29.1':
-    resolution: {integrity: sha512-aWjWQQiIIMbcFQoC65urS3PcrUJTr3+9J7Hh54SVZNtwQmIpmamzGuZl2LUHZ9b3usECiB55YibHXsfooyrnxg==}
+  '@txnlab/zs-proto@0.30.0':
+    resolution: {integrity: sha512-7X0jodzX618QFiAPuSHSqbUFRVVM2XL3XYv82YtUpUz2EUgJ8FMGHLin90/bTWoq/WuOL/ACnrwMu6wL/2gXLg==}
     engines: {node: '>=20.19'}
 
   '@tybys/wasm-util@0.10.3':
@@ -7263,6 +7263,7 @@ packages:
 
   rpc-websockets@9.3.9:
     resolution: {integrity: sha512-2iQDaTB4g5fDB2ihrTFSJSibCEuxaRi1q7qTW7ZO9/M5/TC+ToHA4D9/ffNLEbAoHNNrcdeP05oATNk44SKZXA==}
+    deprecated: This version is deprecated. Please upgrade to rpc-websockets@10.
 
   run-applescript@7.1.0:
     resolution: {integrity: sha512-DPe5pVFaAsinSaV6QjQ6gdiedWDcRCbUuiQfQa2wmWV7+xC9bGulGI8+TdRmoFkAPaBXk8CrAbnlY2ISniJ47Q==}
@@ -11917,13 +11918,13 @@ snapshots:
       '@hey-api/client-fetch': 0.8.4
       algosdk: 3.6.0
 
-  '@txnlab/zerosignal@0.29.1(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)':
+  '@txnlab/zerosignal@0.30.0(@algorandfoundation/algokit-utils@9.2.0(algosdk@3.6.0))(@algorandfoundation/xhd-wallet-api@2.0.0-canary.1)(@scure/bip39@2.2.0)(algosdk@3.6.0)':
     dependencies:
       '@noble/ed25519': 2.1.0
       '@noble/hashes': 2.2.0
       '@phala/dcap-qvl': 0.6.1
       '@scure/base': 2.2.0
-      '@txnlab/zs-proto': 0.29.1
+      '@txnlab/zs-proto': 0.30.0
       algosdk: 3.6.0
       undici: 7.30.2
     optionalDependencies:
@@ -11933,7 +11934,7 @@ snapshots:
     transitivePeerDependencies:
       - encoding
 
-  '@txnlab/zs-proto@0.29.1':
+  '@txnlab/zs-proto@0.30.0':
     dependencies:
       '@cloudflare/blindrsa-ts': 0.4.6
       '@noble/ciphers': 2.2.0
