@@ -400,8 +400,8 @@ const sameBytes = (a: Uint8Array | undefined, b: Uint8Array) =>
  *   from main to the escrow's application address, of exactly `tombstoneMbr`,
  *   with no close-to or rekey, directly before exactly one `setTombstone` call
  *   (the escrow, NoOp, that selector as its only arg, sent by the tombstone
- *   key, its one reference the box `r` + that key, no rekey, a fee of 0). No
- *   other payment may reach the application address;
+ *   key, the box `r` + that key as the only thing it names, no rekey, a fee of
+ *   0). No other payment may reach the application address;
  * - the only other app call is the escrow's closeDeposit as a CloseOut (a
  *   ClearState would forfeit the pool), and only in a sweep;
  * - no fee, nor all of them, passes `maxFee`.
@@ -481,11 +481,14 @@ export function assertOwnAccounts(
     }
     if (!unset(txn.rekeyTo)) throw new Error('refusing to sign: setTombstone with a rekey')
     if (txn.fee !== 0n) throw new Error(`refusing to sign: setTombstone paying a fee of ${txn.fee}`)
-    const box = call.boxes.length === 1 ? call.boxes[0] : undefined
+    // The references after the box are the SDK's read budget: they may be there
+    // only while they name nothing.
+    const [box, ...budget] = call.boxes
     if (
       box === undefined ||
       (box.appIndex !== 0n && box.appIndex !== own.escrowAppId) ||
-      !sameBytes(box.name, tombstoneBox)
+      !sameBytes(box.name, tombstoneBox) ||
+      budget.some((ref) => ref.appIndex !== 0n || ref.name.length > 0)
     ) {
       throw new Error('refusing to sign: setTombstone without its one box, r and the key')
     }

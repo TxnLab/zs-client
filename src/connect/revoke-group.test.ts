@@ -219,6 +219,7 @@ describe('buildKillGroup, a full kill', () => {
     expect(call.applicationCall?.appArgs).toEqual([setTombstoneMethod.getSelector()])
     expect(call.applicationCall?.boxes).toEqual([
       { appIndex: 0n, name: tombstoneBoxName(TOMBSTONE_KEY) },
+      ...Array.from({ length: 4 }, () => ({ appIndex: 0n, name: new Uint8Array() })),
     ])
     expect(call.fee).toBe(0n)
   })
@@ -234,11 +235,13 @@ describe('buildKillGroup, a full kill', () => {
     expect(decoded.type).toBe('appl')
     expect(decoded.fee).toBeUndefined()
     expect(decoded.al).toBeUndefined()
-    // The box on the called app: index 0, which the encoding omits.
+    // The box on the called app: index 0, which the encoding omits. The four
+    // after it name nothing, so each encodes as an empty map.
     const boxes = decoded.apbx as Record<string, unknown>[]
-    expect(boxes).toHaveLength(1)
+    expect(boxes).toHaveLength(5)
     expect(Object.keys(boxes[0])).toEqual(['n'])
     expect(boxes[0].n).toEqual(tombstoneBoxName(TOMBSTONE_KEY))
+    expect(boxes.slice(1).flatMap((ref) => Object.keys(ref))).toEqual([])
   })
 
   it('builds a call the worker’s rule accepts, and no other leg it would', () => {
@@ -353,9 +356,11 @@ describe('buildSweepGroup', () => {
     expect(close.applicationCall?.appIndex).toBe(ESCROW)
     expect(close.applicationCall?.onComplete).toBe(algosdk.OnApplicationComplete.CloseOutOC)
     expect(close.applicationCall?.appArgs).toEqual([closeDepositMethod.getSelector()])
-    // closeDeposit names no box, and the escrow refuses a group that names
-    // none.
-    expect(close.applicationCall?.boxes).toEqual([{ appIndex: 0n, name: new Uint8Array() }])
+    // closeDeposit names no box, and algod refuses a call whose references
+    // don't cover the escrow's program size.
+    expect(close.applicationCall?.boxes).toEqual(
+      Array.from({ length: 5 }, () => ({ appIndex: 0n, name: new Uint8Array() })),
+    )
 
     expect(usdc.type).toBe('axfer')
     expect(addr(usdc.sender)).toBe(CARD)

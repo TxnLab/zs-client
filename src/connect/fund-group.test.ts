@@ -106,9 +106,11 @@ describe('buildFundGroup, a new card', () => {
     expect(deposit.applicationCall?.appArgs).toHaveLength(1)
   })
 
-  // The escrow refuses a group whose calls to it name no box.
-  it('gives the deposit call the one empty box reference the escrow’s read budget needs', () => {
-    expect(deposit.applicationCall?.boxes).toEqual([{ appIndex: 0n, name: new Uint8Array() }])
+  // algod refuses a call whose references don't cover the escrow's program size.
+  it('gives the deposit call the five empty box references the SDK pads to', () => {
+    expect(deposit.applicationCall?.boxes).toEqual(
+      Array.from({ length: 5 }, () => ({ appIndex: 0n, name: new Uint8Array() })),
+    )
   })
 
   it('sends the USDC from the user’s account last', () => {
@@ -186,7 +188,9 @@ describe('buildFundGroup, other plans', () => {
     const txns = group(plan)
     expect(txns.map((t) => t.txn.type)).toEqual(['pay', 'pay', 'appl'])
     expect(txns[2].txn.applicationCall?.onComplete).toBe(algosdk.OnApplicationComplete.NoOpOC)
-    expect(txns[2].txn.applicationCall?.boxes).toEqual([{ appIndex: 0n, name: new Uint8Array() }])
+    expect(txns[2].txn.applicationCall?.boxes).toEqual(
+      Array.from({ length: 5 }, () => ({ appIndex: 0n, name: new Uint8Array() })),
+    )
     expect(txns[1].txn.payment?.amount).toBe(461_200n)
     expect(txns.map((t) => t.txn.fee)).toEqual([3_000n, 0n, 0n])
   })

@@ -6,7 +6,7 @@
  * and network the build names, from the PRIMARY slot.
  */
 import { ed25519 } from '@noble/curves/ed25519.js'
-import { addSetTombstone } from '@txnlab/zerosignal'
+import { addSetTombstone, withReadBudget } from '@txnlab/zerosignal'
 import { tombstoneBoxKey } from '@txnlab/zs-proto/escrow'
 import algosdk from 'algosdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -202,7 +202,8 @@ function setCall(fields: CallFields): Uint8Array {
     ],
     sender: algosdk.encodeAddress(fields.key),
     suggestedParams: params,
-    boxes: [{ appIndex: 0, name: tombstoneBoxKey(algosdk.encodeAddress(fields.key)) }],
+    // As the SDK's builder names them, so only the note or the rekey differs.
+    boxes: withReadBudget([tombstoneBoxKey(algosdk.encodeAddress(fields.key))]),
     note: fields.note,
     rekeyTo: fields.rekeyTo,
     signer,

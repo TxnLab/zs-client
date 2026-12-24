@@ -176,8 +176,10 @@ names.
   - **the worker signs as a tombstone key only that key's `setTombstone`
     call** (`src/connect/tombstone-rule.ts`, `connectSign` with `key:
     'tombstone'`): bytes identical to the canonical encoding of a plain call
-    to this build's escrow app, with the one selector and the key's own box,
-    and no fee, rekey, note, lease or other reference. The app id is the
+    to this build's escrow app, with the one selector, the key's own box and
+    the SDK's four empty box references after it, and no fee, rekey, note,
+    lease or other reference. An SDK release that changes that number needs
+    this rule changed with it, or no app can be switched off. The app id is the
     worker's own, never the message's, and so is the genesis hash on a network
     that has a fixed one. A tombstone cannot be undone, so a stray signature
     could only revoke early; the rule keeps the key to that one call. The
@@ -190,7 +192,7 @@ names.
     `addCloseDeposit` and `addSetTombstone`, added to Connect's own groups
     beside its own legs, and the tombstone read is the SDK's `readTombstones`.
     The method signatures, the tombstone box name and the read budget (the
-    empty box reference a call that names no box needs, or algod refuses the
+    empty box references that pad every call to five, or algod refuses the
     group with "read budget exceeded") are therefore the SDK's, and a change
     to any of them arrives with a pin bump. The builders set no fee and take
     the caller's params whole, so the groups' fee legs and validity windows

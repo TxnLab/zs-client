@@ -160,13 +160,18 @@ describe('readTombstones', () => {
     answers([false, true])
     await readTombstones([TOMB(1), TOMB(2)], CTX)
     const txns = sent()
+    // The empty references after each are the SDK's read budget.
+    const empty = (length: number) =>
+      Array.from({ length }, () => ({ appIndex: 0n, name: new Uint8Array() }))
     expect(txns[0].applicationCall?.boxes).toEqual([
       { appIndex: 0n, name: Uint8Array.of(0x72, ...tombKey(1)) },
+      ...empty(4),
     ])
     expect(txns[1].applicationCall?.boxes).toEqual([
       { appIndex: 0n, name: Uint8Array.of(0x72, ...tombKey(2)) },
+      ...empty(4),
     ])
-    expect(txns[2].applicationCall?.boxes).toEqual([{ appIndex: 0n, name: new Uint8Array() }])
+    expect(txns[2].applicationCall?.boxes).toEqual(empty(5))
     for (const txn of txns) expect(txn.applicationCall?.access ?? []).toEqual([])
     expect(request().allowEmptySignatures).toBe(true)
     expect(request().allowUnnamedResources).toBeFalsy()
@@ -177,9 +182,11 @@ describe('readTombstones', () => {
     answers([])
     expect(await readTombstones([], CTX)).toEqual({ revoked: [], mbr: 15_700n, round: 77n })
     expect(sent().map((t) => t.applicationCall?.appArgs)).toEqual([[mbrForTombstone.getSelector()]])
-    // Alone in its group, the call must bring its own read budget: the
-    // escrow refuses a group that names no box.
-    expect(sent()[0].applicationCall?.boxes).toEqual([{ appIndex: 0n, name: new Uint8Array() }])
+    // Alone in its group, the call must bring its own read budget: algod
+    // refuses one whose references don't cover the escrow's program size.
+    expect(sent()[0].applicationCall?.boxes).toEqual(
+      Array.from({ length: 5 }, () => ({ appIndex: 0n, name: new Uint8Array() })),
+    )
   })
 
   it('reads fifteen addresses in one group of sixteen', async () => {

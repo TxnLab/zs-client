@@ -45,8 +45,9 @@ function setTombstoneSelector(): number[] {
  * Whether `message` is exactly the bytes algosdk signs (`TX` and the
  * canonical msgpack) for this key's `setTombstone` call: type `appl`, NoOp, on
  * `escrowAppId`, sender the tombstone key, one app arg (the selector), one box
- * reference (`r` and the key, on the called app), a group id, and no fee,
- * note, lease, rekey, other reference or other field. Never throws.
+ * (`r` and the key, on the called app) and then four empty box references, a
+ * group id, and no fee, note, lease, rekey, other reference or other field.
+ * Never throws.
  */
 export function tombstoneSetAllowed(
   message: Uint8Array,
@@ -144,11 +145,15 @@ function fixedPrefix(tombstone: Uint8Array, appId: bigint): number[] | null {
   w.out.push(0x91) // fixarray of 1
   w.bin(setTombstoneSelector())
   w.key('apbx')
-  // One box reference, as a fixmap of 1: `i` is 0 (the called app), so the
-  // canonical encoding omits it.
-  w.out.push(0x91, 0x81)
+  // A fixarray of 5. The key's own box is a fixmap of 1: `i` is 0 (the called
+  // app), so the canonical encoding omits it.
+  w.out.push(0x95, 0x81)
   w.key('n')
   w.bin([0x72, ...tombstone]) // 'r' and the key: the protocol's tombstoneBoxKey
+  // The four references the SDK adds to every escrow call, since algod counts
+  // the size of the escrow's program against a budget each one raises. They
+  // name no box, so `n` is omitted too and each is an empty map.
+  w.out.push(0x80, 0x80, 0x80, 0x80)
   w.key('apid')
   if (!w.uint(appId)) return null
   return w.out
