@@ -8,13 +8,10 @@ import {
   formatAlgoBack,
   rowView,
   switchOffCopy,
-  type TopUpContext,
 } from './app-row-copy'
 import type { AppRow } from './app-rows'
 import type { RevokeRowState } from './revoke-plan'
 import type { RevokeProgress } from './revoke-store'
-import { DELISTED_LINE } from './top-up-copy'
-import type { TopUpProgress } from './top-up-store'
 
 const IDLE: RevokeProgress = { kind: 'idle' }
 const NOTHING = { usdc: 0n, algo: 0n }
@@ -87,7 +84,6 @@ describe('rowView: the state alone', () => {
       detail: null,
       failure: null,
       control: 'switch-off',
-      topUp: false,
       working: null,
     })
   })
@@ -479,203 +475,5 @@ describe('switchOffCopy', () => {
       'Your account needs 0.012 more ALGO to switch this app off. Add some, then try again.',
     )
     expect(copy.body).toEqual([])
-  })
-})
-
-describe('rowView: Top up', () => {
-  const ALL_STATES: RevokeRowState[] = [
-    'live',
-    'foreign',
-    'held',
-    'finishing-ready',
-    'finishing-waiting',
-    'exposed',
-    'off-leftover',
-    'off-empty',
-    'hidden',
-  ]
-  const IDLE_TOP_UP: TopUpProgress = { kind: 'idle' }
-  const ctx = (over: Partial<TopUpContext> = {}): TopUpContext => ({
-    originAllowed: true,
-    progress: IDLE_TOP_UP,
-    newer: 'revoke',
-    ...over,
-  })
-  const LIVE = row('live', { usdc: 500_000n })
-
-  // Only a live card is the app's to spend from and the user's to fund: a
-  // switched-off one would hand money to a key that no longer works for it.
-  it.each(ALL_STATES.map((s) => [s, s === 'live'] as const))(
-    'a %s row: Top up offered is %s',
-    (state, offered) => {
-      expect(rowView(row(state), IDLE, ctx()).topUp).toBe(offered)
-    },
-  )
-
-  it('offers none to a caller that says nothing of top-ups', () => {
-    expect(rowView(LIVE, IDLE).topUp).toBe(false)
-  })
-
-  it('offers none to a delisted origin, says why, and still offers Switch off', () => {
-    const view = rowView(LIVE, IDLE, ctx({ originAllowed: false }))
-    expect(view.topUp).toBe(false)
-    expect(view.detail).toBe(DELISTED_LINE)
-    expect(view.control).toBe('switch-off')
-    expect(view.side).toBe('balance')
-  })
-
-  it('says nothing of the origin list on a row that is not live', () => {
-    expect(rowView(row('held'), IDLE, ctx({ originAllowed: false })).detail).toBe(
-      'This app’s account is now under your key. Switch it off to get back what is in it.',
-    )
-  })
-
-  it('offers neither control while a top-up is under way, and shows its stage there', () => {
-    const view = rowView(LIVE, IDLE, ctx({ progress: { kind: 'working', stage: 'swapping' } }))
-    expect(view).toMatchObject({ topUp: false, control: null, working: 'Getting ALGO…' })
-  })
-
-  it.each([
-    ['checking', 'Checking…'],
-    ['swapping', 'Getting ALGO…'],
-    ['confirming', 'Confirming…'],
-    ['funding', 'Sending…'],
-  ] as const)('shows the %s stage as %s', (stage, label) => {
-    expect(rowView(LIVE, IDLE, ctx({ progress: { kind: 'working', stage } })).working).toBe(label)
-  })
-
-  it('offers no Top up while a switch-off is under way', () => {
-    const view = rowView(LIVE, { kind: 'working', stage: 'checking' }, ctx())
-    expect(view).toMatchObject({ topUp: false, control: null, working: 'Checking…' })
-  })
-
-  it('says what was added once a top-up is done, and offers Top up again', () => {
-    const view = rowView(LIVE, IDLE, ctx({ progress: { kind: 'finished', added: 5_000_000n } }))
-    expect(view).toMatchObject({
-      detail: 'Added $5.00.',
-      failure: null,
-      topUp: true,
-      control: 'switch-off',
-    })
-  })
-
-  it('shows a failure, and offers Top up again when trying again can help', () => {
-    const view = rowView(
-      LIVE,
-      IDLE,
-      ctx({ progress: { kind: 'failed', message: 'It broke.', retryable: true } }),
-    )
-    expect(view).toMatchObject({ failure: 'It broke.', topUp: true, control: 'switch-off' })
-  })
-
-  it('offers no Top up after a failure trying again cannot fix, and keeps Switch off', () => {
-    const view = rowView(
-      LIVE,
-      IDLE,
-      ctx({ progress: { kind: 'failed', message: 'Gone.', retryable: false } }),
-    )
-    expect(view).toMatchObject({ failure: 'Gone.', topUp: false, control: 'switch-off' })
-  })
-
-  describe('only the newest result shows', () => {
-    const revokeFailed: RevokeProgress = {
-      kind: 'failed',
-      message: 'Switch-off failed.',
-      retryable: true,
-    }
-    const topUpFailed: TopUpProgress = {
-      kind: 'failed',
-      message: 'Top-up failed.',
-      retryable: true,
-    }
-
-    it('the top-up’s, when it settled last', () => {
-      expect(
-        rowView(LIVE, revokeFailed, ctx({ progress: topUpFailed, newer: 'top-up' })).failure,
-      ).toBe('Top-up failed.')
-    })
-
-    it('the switch-off’s, when it settled last', () => {
-      expect(
-        rowView(LIVE, revokeFailed, ctx({ progress: topUpFailed, newer: 'revoke' })).failure,
-      ).toBe('Switch-off failed.')
-    })
-
-    it('a top-up’s Added, over an older switch-off failure', () => {
-      const view = rowView(
-        LIVE,
-        revokeFailed,
-        ctx({ progress: { kind: 'finished', added: 1_000_000n }, newer: 'top-up' }),
-      )
-      expect(view).toMatchObject({ detail: 'Added $1.00.', failure: null })
-    })
-
-    it('neither older result while a top-up runs', () => {
-      const view = rowView(
-        LIVE,
-        revokeFailed,
-        ctx({ progress: { kind: 'working', stage: 'funding' }, newer: 'revoke' }),
-      )
-      expect(view).toMatchObject({ failure: null, working: 'Sending…' })
-    })
-
-    it('neither older result while a switch-off runs', () => {
-      const view = rowView(
-        LIVE,
-        { kind: 'working', stage: 'switching-off' },
-        ctx({ progress: { kind: 'finished', added: 1_000_000n }, newer: 'top-up' }),
-      )
-      expect(view).toMatchObject({ detail: null, failure: null, working: 'Switching off…' })
-    })
-  })
-
-  describe('over a row read again as no longer live', () => {
-    const ADDED: TopUpProgress = { kind: 'finished', added: 5_000_000n }
-    const RETRYABLE: TopUpProgress = { kind: 'failed', message: 'Try later.', retryable: true }
-    const FINAL: TopUpProgress = {
-      kind: 'failed',
-      message:
-        'This app has been switched off, so its account can’t be topped up. Nothing was sent.',
-      retryable: false,
-    }
-    const NOT_LIVE = ALL_STATES.filter((s) => s !== 'live')
-
-    // The app was switched off elsewhere after the top-up: the row must say
-    // so, not "Added".
-    it.each(NOT_LIVE)('a %s row lets its state speak over Added', (state) => {
-      const r = row(state, { backLater: 720_000n })
-      const view = rowView(r, IDLE, ctx({ progress: ADDED, newer: 'top-up' }))
-      expect(view.detail).toBe(rowView(r, IDLE).detail)
-      expect(view.detail).not.toBe('Added $5.00.')
-    })
-
-    it.each(NOT_LIVE)('a %s row drops a failure trying again could fix', (state) => {
-      expect(rowView(row(state), IDLE, ctx({ progress: RETRYABLE })).failure).toBeNull()
-    })
-
-    it('keeps a failure that cannot be retried, beside the state’s own line', () => {
-      const view = rowView(
-        row('finishing-waiting', { backLater: 720_000n }),
-        IDLE,
-        ctx({ progress: FINAL }),
-      )
-      expect(view.detail).toBe(
-        'Waiting for a request the app started. About 0.72 ALGO is still to come back.',
-      )
-      expect(view.failure).toBe(FINAL.message)
-    })
-
-    it('hides a hidden row whose top-up result no longer shows', () => {
-      expect(rowView(row('hidden'), IDLE, ctx({ progress: ADDED })).hidden).toBe(true)
-      expect(rowView(row('off-empty'), IDLE, ctx({ progress: RETRYABLE })).hidden).toBe(true)
-    })
-
-    it('keeps a hidden row shown for a failure that cannot be retried, and for a run under way', () => {
-      expect(rowView(row('hidden'), IDLE, ctx({ progress: FINAL })).hidden).toBe(false)
-      expect(
-        rowView(row('off-empty'), IDLE, ctx({ progress: { kind: 'working', stage: 'funding' } }))
-          .hidden,
-      ).toBe(false)
-    })
   })
 })

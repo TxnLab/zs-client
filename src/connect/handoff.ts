@@ -1,6 +1,7 @@
 /**
- * The ZeroSignal Connect handoff, version 1: the query an app opens
- * `/connect` with, and the one message the popup posts back to it.
+ * The ZeroSignal Connect handoff, version 2: the query an app opens
+ * `/connect` with, and the one message the popup posts back to it, which holds
+ * the app's grant token.
  *
  * The popup cannot read its opener's origin (cross-origin `location` is
  * opaque, and `document.referrer` can be stripped), so the app names it in
@@ -9,8 +10,8 @@
  * anything this page reads. That is the whole binding, so the reply must never
  * go out with `'*'`.
  *
- * `rail` is in v1 so a Solana rail is a new value rather than a new version;
- * this build accepts only `algorand`.
+ * The query has a `rail` so a Solana rail is a new value rather than a new
+ * version; this build accepts only `algorand`.
  *
  * The wire itself (the version, the message type, the reply's shape and the
  * query's patterns) is the SDK's, which the app's side of the handoff
@@ -18,11 +19,12 @@
  * site's stays here: the origin rules, the funding note's limit on an origin,
  * and what a request is refused for.
  */
-import { base64urlnopad } from '@scure/base'
 import {
   CONNECT_APP_NAME_MAX,
   CONNECT_CAP_PATTERN,
   CONNECT_MESSAGE_TYPE,
+  CONNECT_MODEL_ID_MAX,
+  CONNECT_MODELS_MAX,
   CONNECT_NONCE_PATTERN,
   CONNECT_VERSION,
   type ConnectRail,
@@ -42,19 +44,24 @@ export interface ConnectRequest {
   /** The app's own word for itself: shown, never trusted. */
   appName: string | null
   /**
-   * The USDC balance (base units) the app asks for on its card. A suggestion:
-   * it pre-fills the amount, and the user decides.
+   * The USDC balance (base units) the app asks for. A suggestion: it pre-fills
+   * the amount, and the user decides.
    */
   cap: bigint | null
+  /** The models the app says it needs; none when any will do. */
+  models: readonly string[]
 }
 
 export type ConnectRequestRefusal =
+  /** The app's SDK speaks version 1, which handed over an account's key. */
+  | 'outdated-app'
   | 'unsupported-version'
   | 'unsupported-rail'
   | 'wrong-network'
   | 'bad-origin'
   | 'bad-nonce'
   | 'bad-cap'
+  | 'bad-models'
 
 export type ConnectRequestResult =
   | { ok: true; request: ConnectRequest }
@@ -73,16 +80,23 @@ function knownNetwork(name: string): Network | undefined {
   return name === 'mainnet' || name === 'testnet' || name === 'localnet' ? name : undefined
 }
 
+// Shown to the user, so nothing that could reorder or hide the text around it.
+function modelIdReadable(id: string): boolean {
+  return id !== '' && id.length <= CONNECT_MODEL_ID_MAX && !/[\p{Cc}\p{Cf}]/u.test(id)
+}
+
 /**
  * `network` is the one this build is on. A request may name the network the
  * app expects, and one that names another is refused here, before anything is
- * funded: the app's `connect()` refuses an account on the wrong network too,
- * but only once it has the reply, which is after the user paid for the
- * account. A request that names none gets this build's.
+ * funded: the app's `connect()` refuses a grant on the wrong network too, but
+ * only once it has the reply, which is after the user paid for it. A request
+ * that names none gets this build's.
  */
 export function parseConnectRequest(search: string, network: Network): ConnectRequestResult {
   const q = new URLSearchParams(search)
-  if (q.get('v') !== String(CONNECT_VERSION)) return { ok: false, refusal: 'unsupported-version' }
+  const version = q.get('v')
+  if (version === '1') return { ok: false, refusal: 'outdated-app' }
+  if (version !== String(CONNECT_VERSION)) return { ok: false, refusal: 'unsupported-version' }
   if (q.get('rail') !== 'algorand') return { ok: false, refusal: 'unsupported-rail' }
   const asked = q.get('network')
   if (asked !== null && asked !== network) {
@@ -105,31 +119,26 @@ export function parseConnectRequest(search: string, network: Network): ConnectRe
   // surrogate pair would leave half an emoji, shown as U+FFFD.
   const appName = rawName ? Array.from(rawName).slice(0, CONNECT_APP_NAME_MAX).join('') : null
   // A cap that does not parse is refused, not dropped: an app that asked for
-  // an amount should hear that it was not understood.
+  // an amount should hear that it was not understood. So is a model.
   const rawCap = q.get('cap')
   if (rawCap !== null && !CONNECT_CAP_PATTERN.test(rawCap)) return { ok: false, refusal: 'bad-cap' }
   const cap = rawCap === null ? null : BigInt(rawCap)
-  return { ok: true, request: { origin, nonce, rail: 'algorand', appName, cap } }
+  const named = q.getAll('model')
+  if (named.length > CONNECT_MODELS_MAX || !named.every(modelIdReadable)) {
+    return { ok: false, refusal: 'bad-models' }
+  }
+  const models = [...new Set(named)]
+  return { ok: true, request: { origin, nonce, rail: 'algorand', appName, cap, models } }
 }
 
-export function approvedReply(args: {
-  request: ConnectRequest
-  /** One of the SDK's network names: `connect()` refuses any other as invalid. */
-  network: Network
-  generation: number
-  address: string
-  seed: Uint8Array
-}): ConnectReply {
+/** The token is the app's whole credential: no log or error may hold it. */
+export function approvedReply(request: ConnectRequest, grantToken: string): ConnectReply {
   return {
     type: CONNECT_MESSAGE_TYPE,
     v: CONNECT_VERSION,
-    nonce: args.request.nonce,
+    nonce: request.nonce,
     status: 'approved',
-    rail: args.request.rail,
-    network: args.network,
-    generation: args.generation,
-    address: args.address,
-    seed: base64urlnopad.encode(args.seed),
+    grantToken,
   }
 }
 
@@ -150,7 +159,7 @@ export function postToOpener(request: ConnectRequest, reply: ConnectReply): bool
 
 /**
  * Whether the app's window is still there to be answered. Asked before an
- * approval moves any money: funding a card whose key then has nowhere to go
+ * approval moves any money: funding a grant whose token then has nowhere to go
  * helps nobody.
  */
 export function openerPresent(): boolean {

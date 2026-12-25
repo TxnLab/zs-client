@@ -109,7 +109,7 @@ export const CATEGORIES: readonly SettingsCategory[] = [
         {
           id: 'apps' as const,
           label: 'App accounts',
-          description: 'Apps that pay from an account you gave them',
+          description: 'Apps you have set money aside for',
           icon: AppWindow,
           visible: always,
         },

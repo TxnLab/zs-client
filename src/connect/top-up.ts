@@ -1,22 +1,22 @@
 /**
- * Settings → App accounts' Top up: adding USDC to a connected app's card
+ * Settings → App accounts' Top up: adding USDC to a connected site's grant
  * without the `/connect` popup, through the popup's funding engine (./fund).
  *
  * The order, with every dep injected and no state of its own; the run's
- * progress lives in ./top-up-store. What it leaves out of the popup's
- * approval (./approve) is deliberate: no passkey prompt and no key handed
- * out. A top-up sends a shown, capped amount to a card the user already
- * chose to fund. So this file reaches neither ./approve nor ./handoff, and
- * nothing here can ask the worker for a card's key.
+ * progress lives in ./grant-runs. What it leaves out of the popup's approval
+ * (./approve) is deliberate: no passkey prompt and no key handed out. A top-up
+ * sends a shown, capped amount to a grant the user already chose to fund. So
+ * this file reaches neither ./approve nor ./handoff, and nothing here can ask
+ * the worker for a site's key.
  *
- * Its deps are pinned to the row's card (./fund-chain's `pin`): the popup's
- * read moves on to whatever generation is live, and a top-up must never fund
- * the next one, or the row's twin on another network.
+ * Its deps are pinned to the row's grant (./fund-chain's `pin`): the popup's
+ * read takes whichever grant the site can spend from, and makes one when there
+ * is none, and a top-up must do neither.
  */
 import type { Network } from '../algorand/algod'
 import type { Rail } from '../rail/rail'
 import {
-  PinnedCardError,
+  PinnedGrantError,
   runFundingAdding,
   SwapFailedError,
   type FundCeiling,
@@ -33,13 +33,13 @@ export type TopUpRefusal =
   | PinRefusal
   /** The origin is off the build's list: it keeps what it has, and gets no more. */
   | 'origin-not-allowed'
-  /** The passkey pays on Solana, and a card is an Algorand account. */
+  /** The passkey pays on Solana, and Connect's grants are Algorand's. */
   | 'not-algorand'
-  /** No session credential, whose list the card is recorded under. */
+  /** No session credential, whose list the grant is recorded under. */
   | 'no-credential'
 
 export type TopUpOutcome =
-  /** `usdc` is what the group sent to the card: the amount added. */
+  /** `usdc` is what the group sent to the grant: the amount added. */
   | { kind: 'added'; usdc: bigint; converted: boolean }
   | { kind: 'refused'; reason: TopUpRefusal; converted: boolean }
 
@@ -50,14 +50,14 @@ export interface RunTopUpArgs {
   network: Network
   rail: Rail
   credentialId: string | null
-  /** USDC (base units) to add to what the card holds when the group is built. */
+  /** USDC (base units) to add to what the grant holds when the group is built. */
   addUsdc: bigint
   /** What the dialog showed this would cost. */
   ceiling: FundCeiling
   policy: ConnectOriginPolicy
   /** Holds off the other tabs' autoswap and Connect runs for the account (./op-lock). */
   withLock: <T>(fn: () => Promise<T>) => Promise<T>
-  /** Pinned to the row's card (./top-up-store's topUpFundDeps). */
+  /** Pinned to the row's grant (./grant-runs' topUpFundDeps). */
   fund: Omit<FundDeps, 'onStage'>
   onStage?(stage: FundStage): void
 }
@@ -71,7 +71,7 @@ export function convertedBeforeThrow(swapStarted: boolean, err: unknown): boolea
 }
 
 /**
- * Adds `addUsdc` to the row's card. Refusals come back as an outcome; any
+ * Adds `addUsdc` to the row's grant. Refusals come back as an outcome; any
  * other throw passes through, after `onStage` has said how far it got.
  */
 export async function runTopUp(args: RunTopUpArgs): Promise<TopUpOutcome> {
@@ -100,7 +100,7 @@ export async function runTopUp(args: RunTopUpArgs): Promise<TopUpOutcome> {
   } catch (err) {
     // Thrown by a read before anything was sent, and after a swap only by the
     // read once that swap had landed: final, as a refusal is.
-    if (err instanceof PinnedCardError) {
+    if (err instanceof PinnedGrantError) {
       return { kind: 'refused', reason: err.reason, converted: swapStarted }
     }
     throw err

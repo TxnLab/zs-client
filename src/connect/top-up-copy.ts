@@ -13,7 +13,7 @@ import { ConnectWrongNetworkError } from './chain'
 import {
   AccountChangedError,
   AfterSwapReadError,
-  PinnedCardError,
+  PinnedGrantError,
   QuoteFailedError,
   SwapFailedError,
   type FundingPrice,
@@ -21,8 +21,6 @@ import {
   type PinRefusal,
   type SnapshotRefusal,
 } from './fund'
-import { CARD_FEE_FLOAT_MICROALGOS } from './fund-plan'
-import { GenerationWalkError } from './generation'
 import { ConnectLockError } from './op-lock'
 import { GroupExpiredError, GroupNotSentError, GroupRejectedError } from './send-group'
 import type { TopUpRefusal } from './top-up'
@@ -40,13 +38,9 @@ export function topUpDone(addedUsdc: bigint): string {
   return `Added $${formatUsdExact(addedUsdc)}.`
 }
 
-/** A live row whose origin is off the build's list. */
+/** A row that is on, whose origin is off the build's list. */
 export const DELISTED_LINE =
-  'This app can no longer connect to ZeroSignal, so its account can’t be topped up.'
-
-/** The popup's; also what a top-up says about a card under a foreign key. */
-export const FOREIGN_KEY_COPY =
-  'This app’s account is under a key ZeroSignal did not issue, so it can’t be given anything.'
+  'This app can no longer connect to ZeroSignal, so it can’t be topped up.'
 
 /** Settings' (./revoke-store). */
 export const WRONG_NETWORK_COPY =
@@ -66,7 +60,7 @@ export const ACCOUNT_CHANGED_COPY =
 
 /** The popup's. */
 export const STORE_FAILED_COPY =
-  'Could not save this app on this device, so nothing was sent. Try again.'
+  'Could not save this app on this device, so nothing was set aside for it. Try again.'
 
 /** The popup's. */
 export const SWAP_FAILED_COPY =
@@ -77,11 +71,7 @@ export const QUOTE_FAILED_COPY = 'Could not get a price for converting USDC to A
 
 const PIN_REFUSAL_COPY: Record<PinRefusal, string> = {
   network: WRONG_NETWORK_COPY,
-  'switched-off': 'This app has been switched off, so its account can’t be topped up.',
-  'other-card': 'This app’s account has changed since this list was read.',
-  held: 'This app’s account is now under your key, so it can’t be topped up. Switch it off to get back what is in it.',
-  foreign: FOREIGN_KEY_COPY,
-  closed: 'This app closed its account. Connect to ZeroSignal from the app to give it a new one.',
+  'switched-off': 'This app has been switched off, so it can’t be topped up.',
 }
 
 export function pinRefusalCopy(reason: PinRefusal): string {
@@ -111,13 +101,10 @@ function withConversion(line: Line, converted: boolean): TopUpFailure {
   return { message, retryable: line.retryable }
 }
 
-// Each can only change by the user's hand or the app's: the row, read again,
-// says what to do instead.
-const FINAL_PIN: ReadonlySet<PinRefusal> = new Set(['switched-off', 'held', 'foreign', 'closed'])
-
 const pinLine = (reason: PinRefusal): Line => ({
   message: `${PIN_REFUSAL_COPY[reason]} ${NOTHING_SENT}`,
-  retryable: !FINAL_PIN.has(reason),
+  // A switch-off is for good.
+  retryable: reason !== 'switched-off',
 })
 
 const OVER_LIMIT = 'Your account can’t give this app that much any more, so nothing was sent.'
@@ -126,16 +113,7 @@ function refusalLine(reason: TopUpRefusal): Line {
   switch (reason) {
     case 'network':
     case 'switched-off':
-    case 'other-card':
-    case 'held':
-    case 'foreign':
-    case 'closed':
       return pinLine(reason)
-    // The pinned read refuses these first; the engine's own names for them.
-    case 'card-killed':
-      return pinLine('held')
-    case 'card-foreign':
-      return pinLine('foreign')
     case 'costs-more':
       return {
         message:
@@ -169,17 +147,15 @@ export function topUpRefusalCopy(reason: TopUpRefusal, opts: { converted: boolea
   return withConversion(refusalLine(reason), opts.converted)
 }
 
-const ANYTHING_ELSE = 'Could not read this app’s account, so nothing was sent. Try again.'
+const ANYTHING_ELSE = 'Could not read this app’s balance, so nothing was sent. Try again.'
 
 function failureLine(err: unknown, stage: FundStage): Line {
-  if (err instanceof PinnedCardError) return refusalLine(err.reason)
+  if (err instanceof PinnedGrantError) return refusalLine(err.reason)
   if (err instanceof ConnectLockError) {
     return err.reason === 'busy'
       ? { message: LOCK_BUSY_COPY, retryable: true }
       : { message: LOCK_UNSUPPORTED_COPY, retryable: false }
   }
-  // Every generation up to the walk's limit is revoked, the row's among them.
-  if (err instanceof GenerationWalkError) return pinLine('switched-off')
   if (err instanceof AccountChangedError) return refusalLine('account-changed')
   // Safe at any stage: runFundingAdding records before it signs anything.
   if (err instanceof ConnectStoreError) return { message: STORE_FAILED_COPY, retryable: true }
@@ -204,7 +180,7 @@ function failureLine(err: unknown, stage: FundStage): Line {
     err instanceof GroupExpiredError
   ) {
     return {
-      message: 'The payment to the app did not go through, so nothing was sent to it. Try again.',
+      message: 'The payment did not go through, so nothing was sent. Try again.',
       retryable: true,
     }
   }
@@ -220,10 +196,10 @@ function failureLine(err: unknown, stage: FundStage): Line {
       }
     case 'funding':
       // The group may still land. The row is read again once its window has
-      // passed (./top-up-store), and only then is Top up worth offering.
+      // passed (./grant-runs), and only then is Top up worth offering.
       return {
         message:
-          'Could not confirm the payment to the app. Wait a minute, and this list will show whether it arrived.',
+          'Could not confirm the payment. Wait a minute, and this list will show whether it arrived.',
         retryable: true,
       }
     case 'checking':
@@ -246,16 +222,16 @@ export function topUpTitle(originLabel: string): string {
   return `Top up ${originLabel}`
 }
 
-/** Under the title: what the card holds, rounded down, as a balance is. */
-export function topUpHeld(cardUsdc: bigint): string {
-  return `Its account has $${formatUsdDown(cardUsdc)} in it.`
+/** Under the title: what the app can spend now, rounded down, as a balance is. */
+export function topUpHeld(heldUsdc: bigint): string {
+  return `It can spend $${formatUsdDown(heldUsdc)} now.`
 }
 
 export const ADD_LABEL = 'Add'
 
 /**
  * Under the field. Rounded down: a limit quoted high offers what is then
- * refused. Below nothing (a card already over what the account allows) it
+ * refused. Below nothing (a grant already over what the account allows) it
  * reads $0.00, as formatUsdDown writes anything not above zero.
  */
 export function topUpLimit(addUsdc: bigint): string {
@@ -266,16 +242,13 @@ export function topUpLimit(addUsdc: bigint): string {
 export const NOT_AN_AMOUNT = 'Enter an amount in dollars.'
 
 /** The popup's, with Try again. */
-export const READ_FAILED_COPY = 'Could not read this app’s account.'
+export const READ_FAILED_COPY = 'Could not read what this app already has.'
 
 const PRICE_NOTE: Record<SnapshotRefusal, string> = {
   // The popup's.
   'over-max': 'That is more than your account can give this app.',
   'no-usdc': 'Add money to your ZeroSignal account before topping up an app.',
   'needs-algo': 'Your account needs more ALGO to top this app up.',
-  // A pinned read refuses both before any price: the engine's names for them.
-  'card-killed': PIN_REFUSAL_COPY.held,
-  'card-foreign': FOREIGN_KEY_COPY,
 }
 
 /** Why Top up is off for the amount typed, from the read alone. */
@@ -283,40 +256,20 @@ export function topUpPriceNote(refusal: SnapshotRefusal): string {
   return PRICE_NOTE[refusal]
 }
 
-/** The caution block: its bold first sentence, then the rest. */
-export const TOP_UP_CAUTION = {
-  lead: 'The app controls everything you give it.',
-  rest: 'It can spend it on chats or send it anywhere. Give only what you’re willing to hand over. It can’t reach your own account.',
-}
-
 export const TOP_UP_SWAP_ASIDE =
   'Your account is short of ALGO for this, so some USDC buys it first. The total allows for the rate moving.'
 
 const SETUP_SHORT_ASIDE =
-  'This account’s setup deposit is short of what it needs, so this adds to it. Switch the app off later and what’s left comes back to you.'
-
-const FEE_FLOAT_ASIDE = 'Its account is low on ALGO for fees, so this adds some.'
+  'This app’s setup deposit is short of what it needs, so this adds to it. All but the network’s fees comes back when you switch the app off.'
 
 /**
- * The cost card's ALGO row for a top-up. The card was set up when the app
- * connected, so ALGO beyond the fees means its setup is short: the app has
- * taken some of it apart since, or the card was set up for a smaller pool
- * than the SDK's CONNECT_TICKET_SLOTS asks for. The chain cannot tell the
- * two apart, so the sentence is true of both. A spent fee float (small, and
- * the app's to spend) is told apart from a closed opt-in or a short pool,
- * which the user should not meet as a surprise.
+ * The cost card's ALGO row for a top-up. The grant was made with its whole
+ * deposit, so more is needed only when a grant was set up for fewer tickets
+ * than the SDK's CONNECT_TICKET_SLOTS now asks for, or part of it was taken
+ * out with another tool.
  */
 export function topUpAlgoRow(price: FundingPrice): { term: string; aside: string | null } {
-  const legs = price.plan.legs
-  const setup = legs.some(
-    (leg) =>
-      leg.kind === 'usdc-opt-in' ||
-      leg.kind === 'pool-deposit' ||
-      (leg.kind === 'pay-card' && leg.amount > CARD_FEE_FLOAT_MICROALGOS),
-  )
-  if (setup) return { term: 'Setup deposit', aside: SETUP_SHORT_ASIDE }
-  if (legs.some((leg) => leg.kind === 'pay-card' && leg.amount > 0n)) {
-    return { term: 'For the app’s own network fees', aside: FEE_FLOAT_ASIDE }
-  }
-  return { term: 'Network fees', aside: null }
+  return price.plan.deposit > 0n
+    ? { term: 'Setup deposit', aside: SETUP_SHORT_ASIDE }
+    : { term: 'Network fees', aside: null }
 }

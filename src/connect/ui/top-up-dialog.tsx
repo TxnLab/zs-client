@@ -1,9 +1,9 @@
-// Settings → App accounts' Top up: how much to add to an app's account, the
-// most that can leave the user's account for it, and the one decision. On
-// Top up it closes, and the row shows the run (../top-up-store).
+// Settings → App accounts' Top up: how much more an app may spend, the most
+// that can leave the user's account for it, and the one decision. On Top up it
+// closes, and the row shows the run (../grant-runs).
 //
 // A Dialog, not an AlertDialog: it has a field. No passkey prompt: a top-up
-// hands nothing out, and sends a shown, capped amount to an account the user
+// hands nothing out, and sends a shown, capped amount to a grant the user
 // already chose to fund. So nothing here reaches the popup's approve or
 // handoff.
 //
@@ -12,7 +12,7 @@
 // the run is exactly what the card below rendered.
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { CircleAlert, TriangleAlert } from 'lucide-react'
+import { CircleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -30,21 +30,22 @@ import { parseUsdAmount } from '../amount'
 import { ConnectWrongNetworkError } from '../chain'
 import {
   AccountChangedError,
-  PinnedCardError,
+  PinnedGrantError,
   QuoteFailedError,
+  ceilingOf,
+  heldUsdc,
   priceFunding,
   readFundOffer,
   type FundCeiling,
   type FundOffer,
 } from '../fund'
-import { GenerationWalkError } from '../generation'
+import { topUpFundDeps, type TopUpFundArgs } from '../grant-runs'
 import {
   ACCOUNT_CHANGED_COPY,
   ADD_LABEL,
   NOT_AN_AMOUNT,
   QUOTE_FAILED_COPY,
   READ_FAILED_COPY,
-  TOP_UP_CAUTION,
   TOP_UP_LABEL,
   TOP_UP_SWAP_ASIDE,
   WRONG_NETWORK_COPY,
@@ -55,13 +56,12 @@ import {
   topUpPriceNote,
   topUpTitle,
 } from '../top-up-copy'
-import { topUpFundDeps, type TopUpFundArgs } from '../top-up-store'
 import { CostCard, CostCardLoading, type CostCardCopy } from './cost-card'
 
 const COST_COPY: CostCardCopy = { algoRow: topUpAlgoRow, swapAside: TOP_UP_SWAP_ASIDE }
 
 export interface TopUpConfirm {
-  /** The card and session the dialog read and priced with, for the run to use as they are. */
+  /** The grant and session the dialog read and priced with, for the run to use as they are. */
   fund: TopUpFundArgs
   /** USDC (base units) to add. */
   addUsdc: bigint
@@ -76,11 +76,7 @@ type OfferState =
   | { kind: 'failed'; message: string; retry: boolean }
 
 function offerFailure(err: unknown): { message: string; retry: boolean } {
-  if (err instanceof PinnedCardError) return { message: pinRefusalCopy(err.reason), retry: false }
-  // Every generation up to the walk's limit is revoked, the row's among them.
-  if (err instanceof GenerationWalkError) {
-    return { message: pinRefusalCopy('switched-off'), retry: false }
-  }
+  if (err instanceof PinnedGrantError) return { message: pinRefusalCopy(err.reason), retry: false }
   if (err instanceof AccountChangedError) return { message: ACCOUNT_CHANGED_COPY, retry: false }
   if (err instanceof ConnectWrongNetworkError) {
     return { message: WRONG_NETWORK_COPY, retry: false }
@@ -99,7 +95,7 @@ export function TopUpDialog({
   open: boolean
   onOpenChange: (open: boolean) => void
   originLabel: string
-  /** The row's card and the session; null while no row is chosen. */
+  /** The row's grant and the session; null while no row is chosen. */
   fund: TopUpFundArgs | null
   onConfirm: (confirm: TopUpConfirm) => void
 }) {
@@ -134,9 +130,9 @@ function TopUpBody({
 }) {
   const id = useId()
   // The row and session as they were when the dialog opened: a list read
-  // again under an open dialog must not move what it prices to another card
+  // again under an open dialog must not move what it prices to another grant
   // or network, and the run is handed these same args, so it is held to the
-  // card the ceiling was priced for.
+  // grant the ceiling was priced for.
   const [opened] = useState(fund)
   const [deps] = useState(() => topUpFundDeps(opened))
   const [offer, setOffer] = useState<OfferState>({ kind: 'loading' })
@@ -165,14 +161,16 @@ function TopUpBody({
   }, [load])
 
   const ready = offer.kind === 'ready' ? offer.offer : null
-  const held = ready ? (ready.snapshot.card.usdc ?? 0n) : 0n
+  const held = ready ? heldUsdc(ready.snapshot) : 0n
   const typed = amount.trim() === '' ? null : parseUsdAmount(amount)
   const adding = typed !== null && typed > 0n ? typed : null
   const limit = ready
-    ? priceFunding(ready.snapshot, ready.usdcPerAlgo, held).maxTargetUsdc - held
+    ? priceFunding(ready.snapshot, ready.usdcPerAlgo, held, null).maxTargetUsdc - held
     : null
   const price =
-    ready && adding !== null ? priceFunding(ready.snapshot, ready.usdcPerAlgo, held + adding) : null
+    ready && adding !== null
+      ? priceFunding(ready.snapshot, ready.usdcPerAlgo, held + adding, null)
+      : null
 
   let note: string | null = null
   if (amount.trim() !== '' && typed === null) note = NOT_AN_AMOUNT
@@ -182,15 +180,7 @@ function TopUpBody({
   const confirm = () => {
     if (price === null || adding === null || price.refusal !== null) return
     // The figures the card below the field rendered, and no others.
-    onConfirm({
-      fund: opened,
-      addUsdc: adding,
-      ceiling: {
-        algoFromMain: price.plan.algoFromMain,
-        usdcToCard: price.plan.usdcFromMain,
-        swapUsdc: price.swapUsdc,
-      },
-    })
+    onConfirm({ fund: opened, addUsdc: adding, ceiling: ceilingOf(price) })
   }
 
   return (
@@ -276,16 +266,6 @@ function TopUpBody({
               className="mt-4"
             />
           ) : null}
-          <section
-            aria-label="Before you top up"
-            className="bg-muted mt-2.5 flex gap-3 rounded-[18px] px-4 py-3.5"
-          >
-            <TriangleAlert className="mt-px size-4.5 shrink-0" aria-hidden="true" />
-            <div className="flex flex-col gap-1">
-              <p className="text-[13.5px] font-semibold">{TOP_UP_CAUTION.lead}</p>
-              <p className="text-foreground/80 text-[13px]">{TOP_UP_CAUTION.rest}</p>
-            </div>
-          </section>
         </form>
       )}
 

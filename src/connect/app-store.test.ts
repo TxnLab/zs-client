@@ -6,20 +6,23 @@ import { deriveAgeIdentityFromRootKey } from '../auth/age-identity.ts'
 import { MAX_CONNECT_ORIGIN_BYTES } from './origin.ts'
 import { createAgeCodec } from '../persistence/age-codec.ts'
 import type { EncryptionCodec } from '../persistence/codec.ts'
+import { putRow, saveCardRow, sealCardRow } from '../test/card-rows.ts'
 import {
   CONNECT_APP_RECORD_VERSION,
+  CONNECT_GRANT_RECORD_VERSION,
   ConnectStoreError,
   OPEN_TIMEOUT_MS,
   SEALED_PLAINTEXT_LENGTH,
   connectAppAad,
   connectAppId,
-  listConnectApps,
-  loadConnectApp,
-  saveConnectApp,
-  sealConnectApp,
+  connectGrantId,
+  listConnected,
+  saveConnectGrant,
+  sealConnectGrant,
   unsealConnectApp,
-  type ConnectApp,
-  type ConnectAppEntry,
+  unsealConnectGrant,
+  type ConnectGrant,
+  type ConnectGrantEntry,
 } from './app-store.ts'
 
 let credSeq = 0
@@ -32,17 +35,34 @@ async function codecFor(seed: number): Promise<EncryptionCodec> {
 }
 
 const CARD = 'CARDADDRESSAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
-const OTHER_CARD = 'CARDADDRESSBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB'
+const ID = 'testnet:g:1001:7'
+const OTHER_ID = 'testnet:g:1001:8'
 
-function entry(over: Partial<ConnectAppEntry> = {}): ConnectAppEntry {
+function entry(over: Partial<ConnectGrantEntry> = {}): ConnectGrantEntry {
   return {
     network: 'testnet',
     origin: 'https://app.example',
-    generation: 0,
-    cardAddress: CARD,
+    escrowAppId: 1001n,
+    grantId: '7',
     ...over,
   }
 }
+
+function grantRow(over: Partial<ConnectGrant> = {}): ConnectGrant {
+  return {
+    network: 'testnet',
+    origin: 'https://app.example',
+    escrowAppId: '1001',
+    grantId: '7',
+    id: ID,
+    addedAt: 1,
+    seenAt: 1,
+    ...over,
+  }
+}
+
+const listGrants = async (credentialId: string, codec: EncryptionCodec) =>
+  (await listConnected(credentialId, codec)).grants
 
 function openRaw(credentialId: string): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -65,18 +85,10 @@ async function rawRow(credentialId: string, id: string): Promise<Record<string, 
   }
 }
 
-async function putRaw(credentialId: string, row: Record<string, unknown>): Promise<void> {
-  const db = await openRaw(credentialId)
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction('apps', 'readwrite')
-      tx.objectStore('apps').put(row)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-    })
-  } finally {
-    db.close()
-  }
+/** The row at `id` as this codec opens it, or null. */
+async function loadGrant(credentialId: string, id: string, codec: EncryptionCodec) {
+  const row = await rawRow(credentialId, id)
+  return unsealConnectGrant(row as unknown as Parameters<typeof unsealConnectGrant>[0], codec)
 }
 
 afterEach(() => {
@@ -88,25 +100,19 @@ describe('app store', () => {
   it('round trips through save, load and list', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
-    const saved = await saveConnectApp(cred, entry(), codec, 1000)
-    const id = connectAppId('testnet', CARD)
-    expect(saved).toEqual({
-      ...entry(),
-      id,
-      rail: 'algorand',
-      addedAt: 1000,
-      seenAt: 1000,
-    })
-    expect(await loadConnectApp(cred, id, codec)).toEqual(saved)
-    expect(await listConnectApps(cred, codec)).toEqual([saved])
+    const saved = await saveConnectGrant(cred, entry(), codec, 1000)
+    const id = ID
+    expect(saved).toEqual(grantRow({ addedAt: 1000, seenAt: 1000 }))
+    expect(await loadGrant(cred, id, codec)).toEqual(saved)
+    expect(await listGrants(cred, codec)).toEqual([saved])
   })
 
   it('keeps the origin out of the clear', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
-    await saveConnectApp(cred, entry(), codec)
-    const row = await rawRow(cred, connectAppId('testnet', CARD))
-    expect(row.v).toBe(CONNECT_APP_RECORD_VERSION)
+    await saveConnectGrant(cred, entry(), codec)
+    const row = await rawRow(cred, ID)
+    expect(row.v).toBe(CONNECT_GRANT_RECORD_VERSION)
     expect(ArrayBuffer.isView(row.sealed)).toBe(true)
     const bytes = new TextDecoder('latin1').decode(row.sealed as Uint8Array)
     expect(bytes).not.toContain('app.example')
@@ -116,165 +122,162 @@ describe('app store', () => {
   it('refuses a row copied to another id, by load and by list', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
-    await saveConnectApp(cred, entry(), codec)
-    const row = await rawRow(cred, connectAppId('testnet', CARD))
-    const movedId = connectAppId('testnet', OTHER_CARD)
-    await putRaw(cred, { id: movedId, v: row.v, sealed: row.sealed })
+    await saveConnectGrant(cred, entry(), codec)
+    const row = await rawRow(cred, ID)
+    const movedId = OTHER_ID
+    await putRow(cred, { id: movedId, v: row.v, sealed: row.sealed })
 
-    expect(await loadConnectApp(cred, movedId, codec)).toBeNull()
-    const listed = await listConnectApps(cred, codec)
-    expect(listed.map((a) => a.id)).toEqual([connectAppId('testnet', CARD)])
+    expect(await loadGrant(cred, movedId, codec)).toBeNull()
+    const listed = await listGrants(cred, codec)
+    expect(listed.map((a) => a.id)).toEqual([ID])
   })
 
   it('skips a row sealed under another codec without deleting it', async () => {
     const cred = freshCredentialId()
     const mine = await codecFor(1)
     const theirs = await codecFor(2)
-    await saveConnectApp(cred, entry(), theirs)
-    const id = connectAppId('testnet', CARD)
+    await saveConnectGrant(cred, entry(), theirs)
+    const id = ID
 
-    expect(await listConnectApps(cred, mine)).toEqual([])
-    expect(await loadConnectApp(cred, id, mine)).toBeNull()
+    expect(await listGrants(cred, mine)).toEqual([])
+    expect(await loadGrant(cred, id, mine)).toBeNull()
     expect(await rawRow(cred, id)).toBeDefined()
-    expect(await loadConnectApp(cred, id, theirs)).not.toBeNull()
+    expect(await loadGrant(cred, id, theirs)).not.toBeNull()
   })
 
   it('returns null for an unknown record version', async () => {
     const codec = await codecFor(1)
-    const app: ConnectApp = {
-      ...entry(),
-      id: connectAppId('testnet', CARD),
-      rail: 'algorand',
-      addedAt: 1,
-      seenAt: 1,
+    const stored = await sealConnectGrant(grantRow(), codec)
+    expect(await unsealConnectGrant(stored, codec)).toEqual(grantRow())
+    for (const v of [CONNECT_GRANT_RECORD_VERSION + 1, CONNECT_APP_RECORD_VERSION]) {
+      expect(await unsealConnectGrant({ ...stored, v }, codec)).toBeNull()
     }
-    const stored = await sealConnectApp(app, codec)
-    expect(await unsealConnectApp(stored, codec)).toEqual(app)
-    expect(
-      await unsealConnectApp({ ...stored, v: CONNECT_APP_RECORD_VERSION + 1 }, codec),
-    ).toBeNull()
   })
 
   it('returns null when the sealed id differs from the row id', async () => {
     const codec = await codecFor(1)
-    const rowId = connectAppId('testnet', CARD)
-    const inner: ConnectApp = {
-      ...entry({ cardAddress: OTHER_CARD }),
-      id: connectAppId('testnet', OTHER_CARD),
-      rail: 'algorand',
-      addedAt: 1,
-      seenAt: 1,
-    }
+    const rowId = ID
+    const inner = grantRow({ grantId: '8', id: OTHER_ID })
     // Sealed under the row's own AAD, so only the inner-id check can refuse it.
     const sealed = await codec.encrypt(JSON.stringify(inner), connectAppAad(rowId))
-    expect(await unsealConnectApp({ id: rowId, v: 1, sealed }, codec)).toBeNull()
+    expect(await unsealConnectGrant({ id: rowId, v: 2, sealed }, codec)).toBeNull()
   })
 
   it('returns null when the id is not derived from the plaintext own fields', async () => {
     const codec = await codecFor(1)
     const id = 'testnet:SOMETHING-ELSE'
-    const inner: ConnectApp = {
-      ...entry(),
-      id,
-      rail: 'algorand',
-      addedAt: 1,
-      seenAt: 1,
-    }
-    const sealed = await codec.encrypt(JSON.stringify(inner), connectAppAad(id))
-    expect(await unsealConnectApp({ id, v: 1, sealed }, codec)).toBeNull()
+    const sealed = await codec.encrypt(JSON.stringify(grantRow({ id })), connectAppAad(id))
+    expect(await unsealConnectGrant({ id, v: 2, sealed }, codec)).toBeNull()
   })
 
   it('keeps addedAt across a second save and moves seenAt', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
-    await saveConnectApp(cred, entry(), codec, 1000)
-    const second = await saveConnectApp(cred, entry({ generation: 1 }), codec, 5000)
+    await saveConnectGrant(cred, entry(), codec, 1000)
+    const second = await saveConnectGrant(cred, entry(), codec, 5000)
     expect(second.addedAt).toBe(1000)
     expect(second.seenAt).toBe(5000)
-    expect(second.generation).toBe(1)
-    expect(await listConnectApps(cred, codec)).toEqual([second])
+    expect(await listGrants(cred, codec)).toEqual([second])
   })
 
   it('restarts addedAt when the earlier row of this version does not open', async () => {
     const cred = freshCredentialId()
-    await saveConnectApp(cred, entry(), await codecFor(2), 1000)
-    const saved = await saveConnectApp(cred, entry(), await codecFor(1), 5000)
+    await saveConnectGrant(cred, entry(), await codecFor(2), 1000)
+    const saved = await saveConnectGrant(cred, entry(), await codecFor(1), 5000)
     expect(saved.addedAt).toBe(5000)
-    expect(await loadConnectApp(cred, saved.id, await codecFor(1))).toEqual(saved)
+    expect(await loadGrant(cred, saved.id, await codecFor(1))).toEqual(saved)
   })
 
   it('throws and writes nothing over a row a newer version wrote', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
-    await saveConnectApp(cred, entry(), codec, 1000)
-    const id = connectAppId('testnet', CARD)
+    await saveConnectGrant(cred, entry(), codec, 1000)
+    const id = ID
     const before = await rawRow(cred, id)
-    await putRaw(cred, { ...before, v: CONNECT_APP_RECORD_VERSION + 1 })
+    await putRow(cred, { ...before, v: CONNECT_GRANT_RECORD_VERSION + 1 })
 
-    await expect(saveConnectApp(cred, entry(), codec, 5000)).rejects.toBeInstanceOf(
+    await expect(saveConnectGrant(cred, entry(), codec, 5000)).rejects.toBeInstanceOf(
       ConnectStoreError,
     )
-    expect(await rawRow(cred, id)).toEqual({ ...before, v: CONNECT_APP_RECORD_VERSION + 1 })
+    expect(await rawRow(cred, id)).toEqual({ ...before, v: CONNECT_GRANT_RECORD_VERSION + 1 })
   })
 
   it('gives another credential an empty database', async () => {
     const codec = await codecFor(1)
-    await saveConnectApp(freshCredentialId(), entry(), codec)
-    expect(await listConnectApps(freshCredentialId(), codec)).toEqual([])
+    await saveConnectGrant(freshCredentialId(), entry(), codec)
+    expect(await listGrants(freshCredentialId(), codec)).toEqual([])
   })
 
-  it('keeps one card address on two networks as two rows', async () => {
+  // A grant's number is one escrow app's, on one network.
+  it('keeps one grant number on two networks, or two escrows, as separate rows', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
-    await saveConnectApp(cred, entry({ network: 'testnet' }), codec)
-    await saveConnectApp(cred, entry({ network: 'mainnet' }), codec)
-    const listed = await listConnectApps(cred, codec)
+    await saveConnectGrant(cred, entry(), codec)
+    await saveConnectGrant(cred, entry({ network: 'mainnet' }), codec)
+    await saveConnectGrant(cred, entry({ escrowAppId: 1002n }), codec)
+    const listed = await listGrants(cred, codec)
     expect(listed.map((a) => a.id).sort()).toEqual([
-      connectAppId('mainnet', CARD),
-      connectAppId('testnet', CARD),
+      'mainnet:g:1001:7',
+      'testnet:g:1001:7',
+      'testnet:g:1002:7',
     ])
   })
 })
 
-describe('app store sealed length', () => {
-  const sealedLength = async (app: ConnectApp) =>
-    (await sealConnectApp(app, await codecFor(1))).sealed.length
+// An earlier build kept a card's row, for an account it gave an app. Settings
+// must go on finding them, since they are how it gets that money back.
+describe('app store, an earlier build’s rows beside a grant’s', () => {
+  const card = { network: 'testnet', origin: 'https://app.example', generation: 3 } as const
 
-  function worstCase(): ConnectApp {
-    const cardAddress = 'C'.repeat(58)
-    return {
-      id: connectAppId('localnet', cardAddress),
+  it('lists each kind as itself', async () => {
+    const cred = freshCredentialId()
+    const codec = await codecFor(1)
+    const app = await saveCardRow(cred, { ...card, cardAddress: CARD }, codec, 1000)
+    const grant = await saveConnectGrant(cred, entry(), codec, 2000)
+    expect(await listConnected(cred, codec)).toEqual({ cards: [app], grants: [grant] })
+    expect(app.id).toBe(connectAppId('testnet', CARD))
+  })
+
+  it('opens neither kind as the other', async () => {
+    const codec = await codecFor(1)
+    const grant = await sealConnectGrant(grantRow(), codec)
+    expect(await unsealConnectApp({ ...grant, v: 1 }, codec)).toBeNull()
+    const id = connectAppId('testnet', CARD)
+    const app = { ...card, cardAddress: CARD, id, rail: 'algorand', addedAt: 1, seenAt: 1 } as const
+    const row = await sealCardRow(app, codec)
+    expect(await unsealConnectApp(row, codec)).toEqual(app)
+    expect(await unsealConnectGrant({ ...row, v: 2 }, codec)).toBeNull()
+  })
+})
+
+describe('app store sealed length', () => {
+  const sealedLength = async (grant: ConnectGrant) =>
+    (await sealConnectGrant(grant, await codecFor(1))).sealed.length
+
+  function worstCase(): ConnectGrant {
+    const ids = {
       network: 'localnet',
+      escrowAppId: '18446744073709551615',
+      grantId: '18446744073709551615',
+    } as const
+    return {
+      ...ids,
+      id: connectGrantId(ids),
       origin: 'https://' + 'a'.repeat(MAX_CONNECT_ORIGIN_BYTES - 'https://'.length),
-      rail: 'algorand',
-      generation: 4294967295,
-      cardAddress,
       addedAt: 1_000_000_000_000,
       seenAt: 1_000_000_000_000,
     }
   }
 
-  function shortest(): ConnectApp {
-    const cardAddress = 'C'.repeat(58)
-    return {
-      id: connectAppId('mainnet', cardAddress),
-      network: 'mainnet',
-      origin: 'https://a.co',
-      rail: 'algorand',
-      generation: 0,
-      cardAddress,
-      addedAt: 1,
-      seenAt: 1,
-    }
-  }
+  const shortest = () => grantRow({ origin: 'https://a.co' })
 
-  it('fits the worst case with headroom (it measures 540 characters)', () => {
+  it('fits the worst case with headroom (it measures 478 characters)', () => {
     const worst = worstCase()
     // Characters equal bytes only for an ASCII record.
     const json = JSON.stringify(worst)
     expect(new TextEncoder().encode(json).length).toBe(json.length)
     expect(new TextEncoder().encode(worst.origin).length).toBe(MAX_CONNECT_ORIGIN_BYTES)
-    expect(json.length).toBe(540)
+    expect(json.length).toBe(478)
     expect(json.length).toBeLessThan(SEALED_PLAINTEXT_LENGTH)
   })
 
@@ -284,13 +287,13 @@ describe('app store sealed length', () => {
 
   it('throws rather than seal an unpadded row that is too long', async () => {
     const app = { ...shortest(), origin: 'https://' + 'a'.repeat(SEALED_PLAINTEXT_LENGTH) }
-    await expect(sealConnectApp(app, await codecFor(1))).rejects.toBeInstanceOf(ConnectStoreError)
+    await expect(sealConnectGrant(app, await codecFor(1))).rejects.toBeInstanceOf(ConnectStoreError)
   })
 
   it('opens a padded row back to the app', async () => {
     const codec = await codecFor(1)
     const app = shortest()
-    expect(await unsealConnectApp(await sealConnectApp(app, codec), codec)).toEqual(app)
+    expect(await unsealConnectGrant(await sealConnectGrant(app, codec), codec)).toEqual(app)
   })
 })
 
@@ -298,7 +301,7 @@ describe('app store writes', () => {
   it('opens the write transaction with strict durability', async () => {
     const spy = vi.spyOn(IDBDatabase.prototype, 'transaction')
     const codec = await codecFor(1)
-    await saveConnectApp(freshCredentialId(), entry(), codec)
+    await saveConnectGrant(freshCredentialId(), entry(), codec)
     const writes = spy.mock.calls.filter((c) => c[1] === 'readwrite')
     expect(writes).toHaveLength(1)
     expect(writes[0][2]).toEqual({ durability: 'strict' })
@@ -318,9 +321,9 @@ describe('app store writes', () => {
       this.transaction.abort()
       return req
     })
-    await expect(saveConnectApp(cred, entry(), codec)).rejects.toBeInstanceOf(ConnectStoreError)
+    await expect(saveConnectGrant(cred, entry(), codec)).rejects.toBeInstanceOf(ConnectStoreError)
     vi.restoreAllMocks()
-    expect(await listConnectApps(cred, codec)).toEqual([])
+    expect(await listGrants(cred, codec)).toEqual([])
   })
 })
 
@@ -329,7 +332,7 @@ describe('app store open', () => {
     vi.useFakeTimers()
     vi.spyOn(indexedDB, 'open').mockImplementation(() => ({}) as IDBOpenDBRequest)
     const codec = await codecFor(1)
-    const result = listConnectApps(freshCredentialId(), codec)
+    const result = listGrants(freshCredentialId(), codec)
     const assertion = expect(result).rejects.toBeInstanceOf(ConnectStoreError)
     await vi.advanceTimersByTimeAsync(OPEN_TIMEOUT_MS)
     await assertion
@@ -342,9 +345,7 @@ describe('app store open', () => {
       return req
     })
     const codec = await codecFor(1)
-    await expect(listConnectApps(freshCredentialId(), codec)).rejects.toBeInstanceOf(
-      ConnectStoreError,
-    )
+    await expect(listGrants(freshCredentialId(), codec)).rejects.toBeInstanceOf(ConnectStoreError)
   })
 
   it('rejects with ConnectStoreError when the open fails', async () => {
@@ -354,9 +355,7 @@ describe('app store open', () => {
       return req
     })
     const codec = await codecFor(1)
-    await expect(listConnectApps(freshCredentialId(), codec)).rejects.toBeInstanceOf(
-      ConnectStoreError,
-    )
+    await expect(listGrants(freshCredentialId(), codec)).rejects.toBeInstanceOf(ConnectStoreError)
   })
 })
 
@@ -387,6 +386,27 @@ describe('app store frozen row', () => {
       seenAt: 1700000500000,
     })
   })
+
+  const FROZEN_GRANT_ID = 'mainnet:g:3628061142:12345'
+  const FROZEN_GRANT_SEALED =
+    'YWdlLWVuY3J5cHRpb24ub3JnL3YxCi0+IFgyNTUxOSBmTXVDZUEvWHZmNFVkclM4WEU0ZC9HY04zRitjaTU3QmE2enoxU3B1UTM4ClhvazQ1N24zdE9MZHdQTWQ2amlVTTBlSTRGeW8xSVZ3aXdja0FESzI4YWcKLT4gYWFkOnpzCjh5aGZKbEtrdUN5MlJsK2hPSHF6eGcwWTNWREhxMER3Zm1nc0xKaTdOYk0KLS0tIC9Yd25YLzJCU2htR2JEd1FzQ2pjSlZQcWszWVN3ei9lS1lCMlVNOG96NVEKhc9IdEgiUNhvcpGB+tdgd6Qrd5CuDm2aqbK4PJBblmcomBgxa3FLdv6/NODL2RPuI6bPEpA16BpdIk/mWpq44h1UnuVf7UHoqdw7kTlv8c4ZBtUwSBm4+RgdzFiiDbQ3AZkAlrkbIGM9csaCp+oI5FYrjONQrT22xe8G0hUh2oWAyHdat0URvLWEJQmbaU4a1YpgJUexwKytSJfdNuIQ/x2VNuZOMeb/RTKXswaCQ0sqDS616GlrP49xDqXhGD54lXhPhzZ1jop2Iv5SzZz36emU34kf5k6Nlodi1dMkENknd5GxGNoiyF6zPlXqvqLcYD0nHl0B3A/DKMSiCrFSECQ8Jwiwv4Cy9BrP7HHix1GAEVxW4oKCut+VCBSAlujkL52Aw2YWPPdogprvHo0wAyCIOd32OwlArM6nmKKHdQn2lAGvjspoLtBOOWNgyqs5PLPmoo10OgMeDp0RV9lixy33NC3gPNQ7gnBP719scXtY/2mYmOYO7mPe4RHXEETOJaMEzioH9HDZ/u7+0xSpOQKfMKBL3izqmgT/bx+ea4dAv0tcztRJF8eD1wHcd6yFf6VaKXyawr7Au0EwfoQE1UipNSSmFlthffZ8NOok2vjeNhhg0PP6LUH4/fSsWZ4wihQFnznvZAcz3l6hP6hEk5HoeI37Sg3gEFzZpNoNbdH5L10zm90sgFFnSbpgmUZsaKSHI2g8AqJM8L0MORi8tAj1PvgP3YniHtROZRbPBVD/BJwrgXWyRIvZb5073PJQj70swEMKQi7nn+CpiI0ScefLml67O1T2xhYdev9PRUnHEdpr9uefEYi9UQ8GLJeQrVm98kYMElggkN5l7Z0wkEvlZ6pLIf3nLYDganfLSU+tlxCKU4QvBlrCIumUOW04vYvZq5WeTyKBJEs19X6GMtIeINrBqr8594B+xYLbPcNqYrTNRP03KCc5vfXLiWwVeCFKtdnYuRDsyxjwuecojaCPGPmw0WG+2TddZfOd4NlK+7JcVukPHOTHp4SuEt8DqIfe4y6//cMhfw9JxVIXxYIs5Yc3cMFYmZbjm8JRFzd+mgQpblvV8Wzi+bSu4ytGy3+txbFoZCGLaDqhfCUfmikHszdLXW6K1TONg99VYkscbEbph+vmRQu4BujkUKsZCISH1u0dfC+LwQ3Q3SLN6V/IwBSYOAF2gnTVhu8gzzxHELirggLcE5L1/2vhrRp3y7aY86e8HwbXe13fMTddJvF8fQQKxNWOjJQ+dEbFYpYC/qk8dYCsYcj5YXORPFOuxBWW8lmGzeVpBRNRQNFFX3o2LMGn4LrOUwFhm+yZVasNmE8YGWP/5dqYjA/1yApLk215KiCkAzfTVNjjwdmpavfE6UjCSBWAmDXQ3R/RygqmbixDU0qpByHqawvm7M4S'
+
+  it('opens a grant’s row sealed by an earlier build', async () => {
+    const codec = await createAgeCodec(deriveAgeIdentityFromRootKey(FROZEN_ROOT, 'dek.connect'), {
+      aadTag: 'aad:zs',
+    })
+    const sealed = base64.decode(FROZEN_GRANT_SEALED)
+    expect(sealed).toHaveLength(1278)
+    expect(await unsealConnectGrant({ id: FROZEN_GRANT_ID, v: 2, sealed }, codec)).toEqual({
+      id: FROZEN_GRANT_ID,
+      network: 'mainnet',
+      origin: 'https://app.example.com',
+      escrowAppId: '3628061142',
+      grantId: '12345',
+      addedAt: 1700000000000,
+      seenAt: 1700000500000,
+    })
+  })
 })
 
 // A codec that keeps what it was asked to seal.
@@ -403,17 +423,8 @@ function recordingCodec() {
 }
 
 describe('app store sealed plaintext', () => {
-  function appWithJsonLength(length: number): ConnectApp {
-    const base: ConnectApp = {
-      id: connectAppId('mainnet', CARD),
-      network: 'mainnet',
-      origin: 'https://a.co',
-      rail: 'algorand',
-      generation: 0,
-      cardAddress: CARD,
-      addedAt: 1,
-      seenAt: 1,
-    }
+  function appWithJsonLength(length: number): ConnectGrant {
+    const base = grantRow({ origin: 'https://a.co' })
     const extra = length - JSON.stringify(base).length
     expect(extra).toBeGreaterThanOrEqual(0)
     return { ...base, origin: base.origin + 'a'.repeat(extra) }
@@ -422,7 +433,7 @@ describe('app store sealed plaintext', () => {
   it('hands the codec exactly SEALED_PLAINTEXT_LENGTH characters, padded with spaces', async () => {
     const { codec, plaintexts } = recordingCodec()
     const app = appWithJsonLength(300)
-    await sealConnectApp(app, codec)
+    await sealConnectGrant(app, codec)
     expect(plaintexts).toHaveLength(1)
     expect(plaintexts[0]).toHaveLength(SEALED_PLAINTEXT_LENGTH)
     expect(plaintexts[0]).toBe(JSON.stringify(app).padEnd(SEALED_PLAINTEXT_LENGTH, ' '))
@@ -432,11 +443,11 @@ describe('app store sealed plaintext', () => {
     const { codec, plaintexts } = recordingCodec()
     const exact = appWithJsonLength(SEALED_PLAINTEXT_LENGTH)
     expect(JSON.stringify(exact)).toHaveLength(SEALED_PLAINTEXT_LENGTH)
-    await sealConnectApp(exact, codec)
+    await sealConnectGrant(exact, codec)
     expect(plaintexts[0]).toBe(JSON.stringify(exact))
 
     const over = appWithJsonLength(SEALED_PLAINTEXT_LENGTH + 1)
-    await expect(sealConnectApp(over, codec)).rejects.toBeInstanceOf(ConnectStoreError)
+    await expect(sealConnectGrant(over, codec)).rejects.toBeInstanceOf(ConnectStoreError)
     expect(plaintexts).toHaveLength(1)
   })
 })
@@ -462,9 +473,9 @@ describe('app store transactions', () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
     abortAfterPutSucceeds()
-    await expect(saveConnectApp(cred, entry(), codec)).rejects.toBeInstanceOf(ConnectStoreError)
+    await expect(saveConnectGrant(cred, entry(), codec)).rejects.toBeInstanceOf(ConnectStoreError)
     vi.restoreAllMocks()
-    expect(await listConnectApps(cred, codec)).toEqual([])
+    expect(await listGrants(cred, codec)).toEqual([])
   })
 
   it('rejects an aborted transaction rather than hanging', async () => {
@@ -472,7 +483,7 @@ describe('app store transactions', () => {
     abortAfterPutSucceeds()
     const HUNG = Symbol('hung')
     const outcome = await Promise.race([
-      saveConnectApp(freshCredentialId(), entry(), codec).then(
+      saveConnectGrant(freshCredentialId(), entry(), codec).then(
         () => 'resolved',
         (e: unknown) => e,
       ),
@@ -487,7 +498,7 @@ describe('app store transactions', () => {
     const req = {} as IDBOpenDBRequest
     vi.spyOn(indexedDB, 'open').mockImplementation(() => req)
     const codec = await codecFor(1)
-    const result = listConnectApps(freshCredentialId(), codec)
+    const result = listGrants(freshCredentialId(), codec)
     const assertion = expect(result).rejects.toBeInstanceOf(ConnectStoreError)
     await vi.advanceTimersByTimeAsync(OPEN_TIMEOUT_MS)
     await assertion
@@ -518,27 +529,26 @@ describe('app store connections', () => {
     return { opened, closed }
   }
 
-  it('closes the connection after a save, a list and a load', async () => {
+  it('closes the connection after a save and a list', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
     const { opened, closed } = trackConnections()
-    const saved = await saveConnectApp(cred, entry(), codec)
-    await listConnectApps(cred, codec)
-    await loadConnectApp(cred, saved.id, codec)
-    expect(opened).toHaveLength(3)
-    expect(closed).toHaveLength(3)
+    await saveConnectGrant(cred, entry(), codec)
+    await listGrants(cred, codec)
+    expect(opened).toHaveLength(2)
+    expect(closed).toHaveLength(2)
     for (const db of opened) expect(closed).toContain(db)
   })
 
   it('closes the connection when the operation throws', async () => {
     const cred = freshCredentialId()
     const codec = await codecFor(1)
-    await saveConnectApp(cred, entry(), codec, 1000)
-    const id = connectAppId('testnet', CARD)
-    await putRaw(cred, { ...(await rawRow(cred, id)), v: CONNECT_APP_RECORD_VERSION + 1 })
+    await saveConnectGrant(cred, entry(), codec, 1000)
+    const id = ID
+    await putRow(cred, { ...(await rawRow(cred, id)), v: CONNECT_GRANT_RECORD_VERSION + 1 })
 
     const { opened, closed } = trackConnections()
-    await expect(saveConnectApp(cred, entry(), codec, 5000)).rejects.toBeInstanceOf(
+    await expect(saveConnectGrant(cred, entry(), codec, 5000)).rejects.toBeInstanceOf(
       ConnectStoreError,
     )
     expect(opened).toHaveLength(1)

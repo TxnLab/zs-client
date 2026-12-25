@@ -9,16 +9,18 @@ import { costSummary } from './cost-summary'
 
 afterEach(cleanup)
 
-// A top-up that also refills the card's fee float and converts USDC first, so
-// every row Details can show is there.
+// A top-up that also converts USDC first, so every row Details can show is
+// there.
 const PRICE: FundingPrice = {
   plan: {
-    legs: [],
-    transactions: 0,
-    fee: 0n,
+    calls: [],
+    creates: false,
+    deposit: 0n,
+    fee: 2_000n,
     algoFromMain: 2_000n,
     usdcFromMain: 500_000n,
   },
+  algoFromMain: 2_000n,
   swapAlgo: 1_000_000n,
   swapUsdc: 210_000n,
   swapAlgoBought: 1_030_000n,
@@ -66,7 +68,7 @@ describe('CostCard', () => {
     const toggle = view.getByRole('button', { name: /Details/ })
     expect(toggle.getAttribute('aria-expanded')).toBe('false')
     expect(toggle.getAttribute('aria-controls')).toBeNull()
-    expect(view.queryByText('To the app')).toBeNull()
+    expect(view.queryByText('For the app to spend')).toBeNull()
     expect(view.container.querySelector('#cost-details')).toBeNull()
   })
 
@@ -76,7 +78,7 @@ describe('CostCard', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     expect(toggle.getAttribute('aria-controls')).toBe('cost-details')
     expect(view.container.querySelector('#cost-details')).toBeTruthy()
-    expect(view.getByText('To the app').nextElementSibling?.textContent).toBe('$0.50')
+    expect(view.getByText('For the app to spend').nextElementSibling?.textContent).toBe('$0.50')
     expect(view.getByText('Fee float refill').nextElementSibling?.textContent).toBe('0.002 ALGO')
     expect(view.getByText('Refills 2000 µALGO of fees.')).toBeTruthy()
     expect(view.getByText('Converted to ALGO first')).toBeTruthy()
@@ -89,31 +91,29 @@ describe('CostCard', () => {
     const { view, onToggle } = renderCard(false)
     fireEvent.click(view.getByRole('button', { name: /Details/ }))
     expect(onToggle).toHaveBeenCalledTimes(1)
-    expect(view.queryByText('To the app')).toBeNull()
+    expect(view.queryByText('For the app to spend')).toBeNull()
   })
 })
 
-// A Settings top-up of $5 to a card funded for two slots, its quota box paid
-// for: the planner adds two slots of 115,300, so the ALGO row is a setup
-// deposit, worded for a deposit that is short rather than gone.
-describe('CostCard, a top-up to a card funded for two slots', () => {
+// A Settings top-up of $5 to a grant whose deposit has room for two tickets:
+// the planner adds two slots of 115,300, so the ALGO row is a setup deposit,
+// worded for one that is short.
+describe('CostCard, a top-up to a grant set up for two tickets', () => {
   const TWO_SLOTS: FundingPrice = {
     plan: {
-      legs: [
-        { kind: 'pay-card', amount: 230_600n },
-        { kind: 'pool-deposit', amount: 230_600n, optIn: false },
-        { kind: 'send-usdc', amount: 5_000_000n },
-      ],
-      transactions: 4,
-      fee: 4_000n,
-      algoFromMain: 234_600n,
+      calls: [],
+      creates: false,
+      deposit: 230_600n,
+      fee: 3_000n,
+      algoFromMain: 233_600n,
       usdcFromMain: 5_000_000n,
     },
+    algoFromMain: 233_600n,
     swapAlgo: 0n,
     swapUsdc: 0n,
     swapAlgoBought: 0n,
     usdcFromMain: 5_000_000n,
-    algoChange: -234_600n,
+    algoChange: -233_600n,
     maxTargetUsdc: 12_000_000n,
     refusal: null,
   }
@@ -129,12 +129,12 @@ describe('CostCard, a top-up to a card funded for two slots', () => {
         detailsId="cost-details"
       />,
     )
-    expect(view.getByText('$5.00 and 0.235 ALGO')).toBeTruthy()
-    expect(view.getByText('To the app').nextElementSibling?.textContent).toBe('$5.00')
-    expect(view.getByText('Setup deposit').nextElementSibling?.textContent).toBe('0.235 ALGO')
+    expect(view.getByText('$5.00 and 0.234 ALGO')).toBeTruthy()
+    expect(view.getByText('For the app to spend').nextElementSibling?.textContent).toBe('$5.00')
+    expect(view.getByText('Setup deposit').nextElementSibling?.textContent).toBe('0.234 ALGO')
     expect(
       view.getByText(
-        'This account’s setup deposit is short of what it needs, so this adds to it. Switch the app off later and what’s left comes back to you.',
+        'This app’s setup deposit is short of what it needs, so this adds to it. All but the network’s fees comes back when you switch the app off.',
       ),
     ).toBeTruthy()
     expect(view.queryByText('Network fees')).toBeNull()

@@ -1,8 +1,8 @@
 /**
- * The words Settings → App accounts shows for a row and its switch-off
- * dialog, from the row's read (./app-rows) and its runs (./revoke-store,
- * ./top-up-store). No React, so each sentence and the state it belongs to are
- * pinned by a test.
+ * The words Settings → App accounts shows for an account an earlier version
+ * gave an app, and its switch-off dialog, from the row's read (./app-rows) and
+ * its run (./revoke-store). No React, so each sentence and the state it
+ * belongs to are pinned by a test. A grant's words are in ./grant-row-copy.
  *
  * What comes back is said in USDC and ALGO, "to your balance": the autoswap
  * may turn returned ALGO into USDC afterwards, so no sentence says which.
@@ -11,8 +11,6 @@ import { formatAlgoCeil, formatUsdExact } from './amount'
 import type { AppRow } from './app-rows'
 import type { RevokeOutcome, RevokeStage } from './revoke'
 import type { RevokeProgress } from './revoke-store'
-import { DELISTED_LINE, TOP_UP_STAGE_LABEL, topUpDone } from './top-up-copy'
-import type { TopUpProgress } from './top-up-store'
 
 export const STAGE_LABEL: Record<RevokeStage, string> = {
   checking: 'Checking…',
@@ -57,7 +55,7 @@ export function formatAlgoBack(microalgos: bigint): string {
 }
 
 // "$0.50 and about 0.72 ALGO", "$0.50", "about 0.72 ALGO"; null for nothing.
-function amountPhrase(usdc: bigint, algo: bigint): { text: string; plural: boolean } | null {
+export function amountPhrase(usdc: bigint, algo: bigint): { text: string; plural: boolean } | null {
   const about = `about ${formatAlgoAbout(algo)} ALGO`
   if (usdc > 0n && algo > 0n) return { text: `${usd(usdc)} and ${about}`, plural: true }
   if (usdc > 0n) return { text: usd(usdc), plural: false }
@@ -65,7 +63,7 @@ function amountPhrase(usdc: bigint, algo: bigint): { text: string; plural: boole
   return null
 }
 
-const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+export const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 
 // "$0.50 and about 0.72 ALGO are still to come back.", "About 0.72 ALGO is in it."
 function amountsSentence(
@@ -78,7 +76,7 @@ function amountsSentence(
   return `${capitalized(phrase.text)} ${phrase.plural ? predicate.many : predicate.one}`
 }
 
-const stillToCome = (usdc: bigint, algo: bigint) =>
+export const stillToCome = (usdc: bigint, algo: bigint) =>
   amountsSentence(usdc, algo, {
     one: 'is still to come back.',
     many: 'are still to come back.',
@@ -198,95 +196,27 @@ export interface RowView {
   /** A failed run's sentence, under the state's. */
   failure: string | null
   control: RowControl | null
-  /** Whether Top up is offered beside the control. */
-  topUp: boolean
   /** The run's stage, shown where the controls go. */
   working: string | null
 }
 
-/** What a row needs to know of top-ups. */
-export interface TopUpContext {
-  /** The row's origin is on the build's list (./origin-policy) for its network. */
-  originAllowed: boolean
-  progress: TopUpProgress
-  /**
-   * Which run settled last, when both have a result: only that one's shows.
-   * The other is about the card as it was before.
-   */
-  newer: 'revoke' | 'top-up'
-}
-
-const IDLE_TOP_UP: TopUpProgress = { kind: 'idle' }
-
-/**
- * `topUps` null: the caller says nothing of top-ups, and the row offers none
- * and judges no origin.
- */
-export function rowView(
-  row: AppRow,
-  progress: RevokeProgress,
-  topUps: TopUpContext | null = null,
-): RowView {
-  const topUp = topUps?.progress ?? IDLE_TOP_UP
-  const newer = topUps?.newer ?? 'revoke'
-  const working = progress.kind === 'working' || topUp.kind === 'working'
-  // One result at a time: a run under way hides both older ones; else the
-  // later to settle.
-  const showRevoke =
-    topUp.kind !== 'working' &&
-    (topUp.kind === 'idle' || progress.kind === 'working' || newer === 'revoke')
-  const showTopUp =
-    progress.kind !== 'working' &&
-    (progress.kind === 'idle' || topUp.kind === 'working' || newer === 'top-up')
+export function rowView(row: AppRow, progress: RevokeProgress): RowView {
   const revoked =
     row.state !== 'live' &&
     row.state !== 'foreign' &&
     row.state !== 'held' &&
     row.state !== 'hidden'
   const finished =
-    showRevoke && progress.kind === 'finished' && progress.outcome.kind !== 'nothing-to-do'
-      ? progress
-      : null
-  // A top-up's result is about a live card. Read again as anything else (the
-  // app switched off elsewhere, or its account closed), the state speaks
-  // instead: "Added $5.00." in place of "Switched off" would hide what
-  // happened since. A failure that cannot be retried stays: each says why the
-  // top-up could not happen and that nothing was sent, which the state's
-  // own line does not, and none contradicts it.
-  const topUpResult =
-    !showTopUp || topUp.kind === 'idle' || topUp.kind === 'working'
-      ? null
-      : row.state === 'live' || (topUp.kind === 'failed' && !topUp.retryable)
-        ? topUp
-        : null
-  const hidden =
-    progress.kind === 'idle' &&
-    topUp.kind !== 'working' &&
-    topUpResult === null &&
-    (row.state === 'hidden' || row.state === 'off-empty')
-  const allowed = topUps?.originAllowed ?? false
-  const delisted = topUps !== null && row.state === 'live' && !allowed
-  let detail = delisted ? DELISTED_LINE : stateLine(row)
-  if (finished) detail = finishedLine(finished.outcome, row) ?? detail
-  if (topUpResult?.kind === 'finished') detail = topUpDone(topUpResult.added)
-  let failure: string | null = null
-  if (showRevoke && progress.kind === 'failed') failure = progress.message
-  if (topUpResult?.kind === 'failed') failure = topUpResult.message
-  const control = stateControl(row)
+    progress.kind === 'finished' && progress.outcome.kind !== 'nothing-to-do' ? progress : null
+  const working = progress.kind === 'working'
   return {
-    hidden,
+    hidden: progress.kind === 'idle' && (row.state === 'hidden' || row.state === 'off-empty'),
     side: finished || revoked ? 'switched-off' : row.state === 'live' ? 'balance' : null,
-    detail,
-    failure,
-    control: working || (progress.kind === 'failed' && !progress.retryable) ? null : control,
-    topUp:
-      row.state === 'live' && allowed && !working && !(topUp.kind === 'failed' && !topUp.retryable),
-    working:
-      progress.kind === 'working'
-        ? STAGE_LABEL[progress.stage]
-        : topUp.kind === 'working'
-          ? TOP_UP_STAGE_LABEL[topUp.stage]
-          : null,
+    detail: (finished && finishedLine(finished.outcome, row)) ?? stateLine(row),
+    failure: progress.kind === 'failed' ? progress.message : null,
+    control:
+      working || (progress.kind === 'failed' && !progress.retryable) ? null : stateControl(row),
+    working: working ? STAGE_LABEL[progress.stage] : null,
   }
 }
 

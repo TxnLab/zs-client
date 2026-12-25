@@ -43,7 +43,7 @@ export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
  * for that account. algosdk decodes ANY JSON object as an account and fills
  * what is missing with zeros, so a gateway's error body served with a 200
  * would otherwise read as an account that holds nothing and was never
- * rekeyed: a card would read as empty, so fundable, and a revoked one as live.
+ * rekeyed: an old account would read as empty, and a revoked one as live.
  */
 async function readChecked(
   address: string,
@@ -136,7 +136,7 @@ function simulateParams(params: algosdk.SuggestedParams): algosdk.SuggestedParam
   return { ...params, firstValid, lastValid: firstValid + MAX_TXN_LIFE_ROUNDS }
 }
 
-/** What funding a card needs to know about an account, from one read. */
+/** What Connect needs to know about an account, from one read. */
 export interface AccountSnapshot {
   address: string
   /** µALGO held. */

@@ -27,9 +27,9 @@ export interface AmountScaleRange {
 }
 
 /**
- * The ruler for an account that can give up to `max` to a card holding `held`.
+ * The ruler for an account that can bring a grant holding `held` up to `max`.
  * null when there is nothing to choose between: the account can give no more
- * than the card holds, or less than one step.
+ * than the grant holds, or less than one step.
  */
 export function amountScaleRange(held: bigint, max: bigint): AmountScaleRange | null {
   // "Up to" is the limit rounded down, and the ruler ends at the same figure.
@@ -50,7 +50,7 @@ export function amountScaleRange(held: bigint, max: bigint): AmountScaleRange | 
     }
     step = lead * decade
   }
-  // A new card starts one step up: an account with nothing in it pays for
+  // A new grant starts one step up: one with nothing in it pays for
   // nothing, and the field still takes a typed 0.
   const lo = held > 0n ? held : step
   if (hi <= lo) return null
@@ -70,7 +70,7 @@ export function snapToScale(raw: bigint, r: AmountScaleRange): bigint {
 
 /**
  * What the app asked for, when it is worth a mark on the ruler: an amount this
- * approval can give. Under what the card holds, or over the limit, the mark
+ * approval can give. Under what the grant holds, or over the limit, the mark
  * would sit where no drag reaches; the caption still names the figure.
  */
 export function askedMark(cap: bigint | null, held: bigint, max: bigint): bigint | null {

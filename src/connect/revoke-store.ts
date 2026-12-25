@@ -12,6 +12,8 @@
  * with none mounted keeps none. A reopened Settings shows the chain, read
  * again, and nothing remembered.
  */
+import { GrantCallSentError } from '@txnlab/zerosignal'
+
 import type { Network } from '../algorand/algod'
 import { requestBalanceRefresh } from '../state/balance-refresh'
 import { formatAlgoCeil } from './amount'
@@ -152,12 +154,13 @@ function refusalCopy(outcome: Extract<RevokeOutcome, { kind: 'refused' }>): {
 const UNDECIDED =
   'Couldn’t confirm whether it went through. Wait a minute, and this list will show it.'
 
+/** Whether it was sent and its fate not read: a group, or the SDK's ending of a request. */
+const undecided = (err: unknown) =>
+  err instanceof GroupUndecidedError || err instanceof GrantCallSentError
+
 /** Whether the run ended on a group whose fate nobody could read. */
-function undecided(err: unknown): boolean {
-  return (
-    err instanceof GroupUndecidedError ||
-    (err instanceof RevokeInterruptedError && err.cause instanceof GroupUndecidedError)
-  )
+export function undecidedRun(err: unknown): boolean {
+  return undecided(err) || (err instanceof RevokeInterruptedError && undecided(err.cause))
 }
 
 /**
@@ -174,10 +177,9 @@ export function revokeFailureCopy(err: unknown): { message: string; retryable: b
   if (err instanceof RevokeInterruptedError) {
     const back = cameBack(err.returned)
     const stopped = 'The switch-off stopped part-way.'
-    const rest =
-      err.cause instanceof GroupUndecidedError
-        ? 'Couldn’t confirm whether its last step went through. Wait a minute, and this list will show it.'
-        : 'This row now shows where things stand. Try again.'
+    const rest = undecided(err.cause)
+      ? 'Couldn’t confirm whether its last step went through. Wait a minute, and this list will show it.'
+      : 'This row now shows where things stand. Try again.'
     return { message: `${back ? `${back} ` : ''}${stopped} ${rest}`, retryable: true }
   }
   if (err instanceof ConnectLockError) {
@@ -205,7 +207,7 @@ export function revokeFailureCopy(err: unknown): { message: string; retryable: b
       retryable: true,
     }
   }
-  if (err instanceof GroupUndecidedError) return { message: UNDECIDED, retryable: true }
+  if (undecided(err)) return { message: UNDECIDED, retryable: true }
   if (err instanceof RevokeNotShownError) {
     return {
       message:
@@ -271,7 +273,7 @@ export function startRevoke(args: StartRevokeArgs): void {
           : { kind: 'finished', outcome }
     } catch (err) {
       result = { kind: 'failed', ...revokeFailureCopy(err) }
-      rereadLater = undecided(err)
+      rereadLater = undecidedRun(err)
     }
     const running = { ...state.running }
     delete running[mainAddress]

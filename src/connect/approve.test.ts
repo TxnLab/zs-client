@@ -1,9 +1,18 @@
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { base64urlnopad } from '@scure/base'
+import { NoGrantsError, parseGrantToken } from '@txnlab/zerosignal'
 import algosdk from 'algosdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { FIXED_MIN_USDC_RESERVE_MICROUSDC } from '../funding/convert'
+import { ownedGrant, type OwnedGrantOverrides } from '../test/grants'
+
+vi.mock('../algorand/escrow-app-id', () => ({ resolveEscrowAppId: () => 765860477n }))
+vi.mock('../algorand/algod', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../algorand/algod')>()),
+  resolveAlgodConfig: () => ({ network: 'testnet', endpoint: '', token: '' }),
+}))
+
 import {
   VERIFIED_HERE_MS,
   approve,
@@ -15,9 +24,8 @@ import {
   type ApproveArgs,
 } from './approve'
 import { ConnectStoreError } from './app-store'
-import { ConnectWrongNetworkError, type AccountSnapshot } from './chain'
+import { ConnectWrongNetworkError } from './chain'
 import { AccountChangedError, QuoteFailedError, type FundSnapshot } from './fund'
-import { GenerationWalkError } from './generation'
 import type { ConnectRequest } from './handoff'
 import { ConnectLockError } from './op-lock'
 import {
@@ -33,32 +41,23 @@ const REQUEST: ConnectRequest = {
   rail: 'algorand',
   appName: null,
   cap: null,
+  models: [],
 }
 const CREDENTIAL = 'c0ffee'
 const ACCOUNT = algosdk.encodeAddress(new Uint8Array(32).fill(1))
 const SEED = new Uint8Array(32).map((_, i) => i + 1)
 const PUBLIC_KEY = ed25519.getPublicKey(SEED)
-const CARD = algosdk.encodeAddress(PUBLIC_KEY)
+const AGENT = algosdk.encodeAddress(PUBLIC_KEY)
 
-// A new card costs 969,700 µALGO; this account can pay it and stay above the
-// level the autoswap refills at, so no swap is needed unless a test says so.
-const NEW_CARD_ALGO = 969_700n
-const CEILING = { algoFromMain: NEW_CARD_ALGO, usdcToCard: 250_000n, swapUsdc: 0n }
-
-const NEW_CARD: AccountSnapshot = {
-  address: CARD,
-  balance: 0n,
-  minBalance: 100_000n,
-  authAddress: null,
-  usdc: null,
-  escrowOptedIn: false,
-  round: 9n,
-}
+// A new grant costs 611,200 µALGO, of which 606,200 is its deposit; this
+// account can pay it and stay above the level the autoswap refills at, so no
+// swap is needed unless a test says so.
+const NEW_GRANT_ALGO = 611_200n
+const CEILING = { algoFromMain: NEW_GRANT_ALGO, usdcToGrant: 250_000n, swapUsdc: 0n }
 
 function snapshot(over: Partial<FundSnapshot> = {}): FundSnapshot {
   return {
     network: 'testnet',
-    generation: 0,
     main: {
       address: ACCOUNT,
       balance: 3_000_000n,
@@ -68,30 +67,20 @@ function snapshot(over: Partial<FundSnapshot> = {}): FundSnapshot {
       escrowOptedIn: true,
       round: 9n,
     },
-    card: NEW_CARD,
-    cardClass: 'empty',
-    deposit: { algoBalance: 0n, openTickets: 0n },
+    grant: { id: '12', agent: AGENT, held: null },
+    lease: new Uint8Array(32).fill(8),
     ticketMbr: 115_300n,
-    quotaDue: 22_500n,
     minFee: 1_000n,
     algoUsdPrice: null,
+    stuck: [],
     ...over,
   }
 }
 
-// A card that already has everything: nothing to send.
-const SET_UP = snapshot({
-  card: {
-    ...NEW_CARD,
-    balance: 481_000n,
-    minBalance: 471_000n,
-    usdc: 250_000n,
-    escrowOptedIn: true,
-  },
-  cardClass: 'live',
-  deposit: { algoBalance: 483_700n, openTickets: 0n },
-  quotaDue: 0n,
-})
+const withGrant = (over: OwnedGrantOverrides = {}) =>
+  snapshot({ grant: { id: '7', agent: AGENT, held: ownedGrant(over) } })
+// A grant that already has everything: nothing to send.
+const SET_UP = withGrant()
 
 let postMessage: ReturnType<typeof vi.fn>
 let calls: string[]
@@ -121,6 +110,9 @@ function fund(over: Partial<ApproveArgs['fund']> = {}, read: FundSnapshot = snap
     send: vi.fn(async () => {
       calls.push('send')
     }),
+    refundStuck: vi.fn(async () => {
+      calls.push('refund')
+    }),
     pause: vi.fn(async () => {}),
     ...over,
   } satisfies ApproveArgs['fund']
@@ -134,6 +126,7 @@ function args(over: Partial<ApproveArgs> = {}): ApproveArgs {
     network: 'testnet',
     rail: 'algorand',
     targetUsdc: 250_000n,
+    operators: [3n, 9n],
     ceiling: CEILING,
     assertUserVerification: vi.fn(async (id: string) => {
       calls.push(`uv:${id}`)
@@ -147,8 +140,8 @@ function args(over: Partial<ApproveArgs> = {}): ApproveArgs {
       }
     }) as ApproveArgs['withLock'],
     fund: fund(),
-    connectSeed: vi.fn(async (origin: string, generation: number) => {
-      calls.push(`seed:${origin}:${generation}`)
+    connectGrantSeed: vi.fn(async (origin: string, grantId: string) => {
+      calls.push(`seed:${origin}:${grantId}`)
       return { seed: new Uint8Array(SEED), publicKey: PUBLIC_KEY }
     }),
     ...over,
@@ -163,7 +156,7 @@ function setOpener(value: unknown) {
 function expectNothingMoved(a: ApproveArgs) {
   expect(a.fund.swap).not.toHaveBeenCalled()
   expect(a.fund.send).not.toHaveBeenCalled()
-  expect(a.connectSeed).not.toHaveBeenCalled()
+  expect(a.connectGrantSeed).not.toHaveBeenCalled()
   expect(postMessage).not.toHaveBeenCalled()
 }
 
@@ -192,7 +185,8 @@ describe('approve', () => {
       'read',
       'record',
       'send',
-      'seed:https://app.example.com:0',
+      'refund',
+      'seed:https://app.example.com:12',
       'post',
       'unlock',
     ])
@@ -210,31 +204,59 @@ describe('approve', () => {
   })
 
   it('funds what the user asked for, within what they were shown', async () => {
-    const a = args({ targetUsdc: 400_000n, ceiling: { ...CEILING, usdcToCard: 400_000n } })
+    const a = args({ targetUsdc: 400_000n, ceiling: { ...CEILING, usdcToGrant: 400_000n } })
     await approve(a)
     const [plan] = vi.mocked(a.fund.send).mock.calls[0]
     expect(plan.usdcFromMain).toBe(400_000n)
-    expect(plan.algoFromMain).toBe(NEW_CARD_ALGO)
+    expect(plan.deposit).toBe(606_200n)
   })
 
-  // The generation is the chain's, not a constant: after a revoke the app
-  // must get the next key, and the reply must say which it got.
-  it('derives and reports the generation the chain gives', async () => {
-    const a = args({ fund: fund({}, snapshot({ generation: 3 })) })
+  // The contract holds the grant to these: the ones the user ticked.
+  it('has the grant pay the operators the user picked', async () => {
+    const a = args({ operators: [4n] })
     await approve(a)
-    expect(a.connectSeed).toHaveBeenCalledWith('https://app.example.com', 3)
-    expect(postMessage.mock.calls[0][0]).toMatchObject({ status: 'approved', generation: 3 })
+    const [plan] = vi.mocked(a.fund.send).mock.calls[0]
+    expect(plan.calls[0].args).toContainEqual([4n, 0n, 0n, 0n, 0n, 0n, 0n, 0n])
+  })
+
+  // A key opens one grant, so the token must be for the grant the chain gave.
+  it('derives the key of the grant that was read', async () => {
+    const a = args({ fund: fund({}, SET_UP) })
+    await approve(a)
+    expect(a.connectGrantSeed).toHaveBeenCalledExactlyOnceWith('https://app.example.com', '7')
+    expect(parseGrantToken(postMessage.mock.calls[0][0].grantToken).grantId).toBe('7')
+  })
+
+  // Another owner's grant took the number the first group named, and the read
+  // after it gives another: the token must be for that one.
+  it('derives the key of the grant that was made, when the first try lost its number', async () => {
+    const a = args({
+      fund: fund({
+        readSnapshot: vi
+          .fn<ApproveArgs['fund']['readSnapshot']>()
+          .mockResolvedValueOnce(snapshot())
+          .mockResolvedValue(snapshot({ grant: { id: '13', agent: AGENT, held: null } })),
+        send: vi
+          .fn<ApproveArgs['fund']['send']>()
+          .mockRejectedValueOnce(new GroupRejectedError(400, 'invalid Box reference', ['T']))
+          .mockResolvedValue(undefined),
+      }),
+    })
+    await approve(a)
+    expect(a.fund.send).toHaveBeenCalledTimes(2)
+    expect(a.connectGrantSeed).toHaveBeenCalledExactlyOnceWith('https://app.example.com', '13')
+    expect(getApprovalState()).toMatchObject({ status: 'approved', grantId: '13' })
   })
 
   // Another tab signed in as a different account meanwhile: the worker now
-  // derives that account's key, for a generation nobody read as live for it.
-  // The seed is in this page's memory by then, so it is wiped, not posted.
-  it('posts nothing when the key is not the card that was read and funded', async () => {
+  // derives that account's key, which is on no grant of this one's. The seed
+  // is in this page's memory by then, so it is wiped, not posted.
+  it('posts nothing when the key is not the one on the grant that was funded', async () => {
     const seed = new Uint8Array(SEED)
     const other = algosdk.encodeAddress(new Uint8Array(32).fill(9))
     const a = args({
-      fund: fund({}, snapshot({ card: { ...NEW_CARD, address: other } })),
-      connectSeed: vi.fn(async () => ({ seed, publicKey: PUBLIC_KEY })),
+      fund: fund({}, snapshot({ grant: { id: '12', agent: other, held: null } })),
+      connectGrantSeed: vi.fn(async () => ({ seed, publicKey: PUBLIC_KEY })),
     })
     await approve(a)
     expect(postMessage).not.toHaveBeenCalled()
@@ -269,7 +291,7 @@ describe('approve', () => {
     })
   })
 
-  // A card is an Algorand account, funded from the Algorand one.
+  // The grants are Algorand's, funded from the Algorand account.
   it('refuses a passkey that pays on Solana, before asking for anything', async () => {
     const a = args({ rail: 'solana' })
     await approve(a)
@@ -282,7 +304,7 @@ describe('approve', () => {
     })
   })
 
-  // A funded card whose key has nowhere to go helps nobody.
+  // A funded grant whose token has nowhere to go helps nobody.
   it.each([
     ['gone', null],
     ['closed', { postMessage: vi.fn(), closed: true }],
@@ -299,7 +321,7 @@ describe('approve', () => {
     })
   })
 
-  // A guess here could be a revoked generation, whose key someone else holds.
+  // A grant taken for missing would be made twice.
   it('signs nothing and asks for no key when the chain cannot be read', async () => {
     const a = args({
       fund: fund({
@@ -312,23 +334,23 @@ describe('approve', () => {
     expectNothingMoved(a)
     expect(getApprovalState()).toEqual({
       kind: 'error',
-      message: 'Could not check this app’s key. Try again.',
+      message: 'Could not read what this app already has. Try again.',
     })
   })
 
-  it('says so when every generation is revoked, and can be retried', async () => {
+  it('says so on a network whose escrow has no grants yet, and can be retried', async () => {
     const a = args({
       fund: fund({
         readSnapshot: vi
           .fn<ApproveArgs['fund']['readSnapshot']>()
-          .mockRejectedValueOnce(new GenerationWalkError('all 64 generations are revoked'))
+          .mockRejectedValueOnce(new NoGrantsError())
           .mockResolvedValue(snapshot()),
       }),
     })
     await approve(a)
     expect(getApprovalState()).toEqual({
       kind: 'error',
-      message: 'This app has been revoked too many times to connect again.',
+      message: 'Apps can’t connect on this network yet.',
     })
     await approve(a)
     expect(getApprovalState()).toMatchObject({ kind: 'done', status: 'approved' })
@@ -370,22 +392,39 @@ describe('approve', () => {
     expectNothingMoved(a)
   })
 
-  // The targetOrigin is the origin binding; the seed must be the worker's,
-  // not a zeroed or substituted buffer.
-  it('posts the key once, to the requested origin', async () => {
-    await approve(args())
+  // The targetOrigin is the origin binding; the secret in the token must be
+  // the worker's, not a zeroed or substituted buffer.
+  it('posts the token once, to the requested origin, and wipes the seed', async () => {
+    const seed = new Uint8Array(SEED)
+    await approve(args({ connectGrantSeed: vi.fn(async () => ({ seed, publicKey: PUBLIC_KEY })) }))
     expect(postMessage).toHaveBeenCalledTimes(1)
     const [reply, targetOrigin] = postMessage.mock.calls[0]
     expect(targetOrigin).toBe('https://app.example.com')
-    expect(base64urlnopad.decode(reply.seed)).toEqual(SEED)
-    expect(reply.address).toBe(CARD)
-    expect(reply).toMatchObject({ status: 'approved', nonce: REQUEST.nonce, network: 'testnet' })
+    expect(reply.grantToken).toBe(`zsg1:testnet:765860477:12:${base64urlnopad.encode(SEED)}`)
+    expect(parseGrantToken(reply.grantToken).address).toBe(AGENT)
+    expect(reply).toMatchObject({ status: 'approved', nonce: REQUEST.nonce })
+    expect(seed.every((b) => b === 0)).toBe(true)
     expect(getApprovalState()).toEqual({
       kind: 'done',
       status: 'approved',
-      address: CARD,
+      grantId: '12',
       usdc: 250_000n,
     })
+  })
+
+  it('keeps the token out of the state the page renders, and out of the log', async () => {
+    const said: unknown[] = []
+    for (const level of ['log', 'info', 'warn', 'error', 'debug'] as const) {
+      vi.spyOn(console, level).mockImplementation((...a) => void said.push(...a))
+    }
+    await approve(args())
+    const { grantToken } = postMessage.mock.calls[0][0]
+    const shown = JSON.stringify([getApprovalState(), said], (_k, v) =>
+      typeof v === 'bigint' ? v.toString() : v,
+    )
+    expect(shown).not.toContain(grantToken)
+    expect(shown).not.toContain(grantToken.split(':').at(-1))
+    vi.restoreAllMocks()
   })
 
   // A remounted page reads this state; a second click or a second page
@@ -431,30 +470,24 @@ describe('approve', () => {
 })
 
 describe('approve, funding', () => {
-  it('re-issues the key and signs nothing for a card that lacks nothing', async () => {
+  it('hands the key out again and sends nothing for a grant that lacks nothing', async () => {
     const a = args({ fund: fund({}, SET_UP) })
     await approve(a)
     expect(a.fund.send).not.toHaveBeenCalled()
-    expect(postMessage.mock.calls[0][0]).toMatchObject({ status: 'approved', address: CARD })
+    expect(postMessage.mock.calls[0][0]).toMatchObject({ status: 'approved' })
     expect(calls).toEqual([
       `uv:${CREDENTIAL}`,
       'lock',
       'read',
       'record',
-      'seed:https://app.example.com:0',
+      'refund',
+      'seed:https://app.example.com:7',
       'post',
       'unlock',
     ])
   })
 
   it.each([
-    [
-      'a card switched off',
-      snapshot({ cardClass: 'killed' }),
-      250_000n,
-      'switched off, so it can’t be given anything. Finish switching it off in Settings → App accounts.',
-    ],
-    ['a card under another key', snapshot({ cardClass: 'foreign' }), 250_000n, 'did not issue'],
     ['more than the account can give', snapshot(), 1_000_001n, 'Lower the amount'],
     [
       'an account with no USDC',
@@ -472,7 +505,7 @@ describe('approve, funding', () => {
     const a = args({
       fund: fund({}, read),
       targetUsdc,
-      ceiling: { ...CEILING, usdcToCard: targetUsdc },
+      ceiling: { ...CEILING, usdcToGrant: targetUsdc },
     })
     await approve(a)
     expectNothingMoved(a)
@@ -483,10 +516,10 @@ describe('approve, funding', () => {
     })
   })
 
-  // The app can take its card's setup apart between approvals; the user
-  // agreed to the figures on the page, not to whatever it costs by now.
+  // The user agreed to the figures on the page, not to whatever it costs by
+  // now.
   it('signs nothing when it would cost more ALGO than the user was shown', async () => {
-    const a = args({ ceiling: { ...CEILING, algoFromMain: NEW_CARD_ALGO - 1n } })
+    const a = args({ ceiling: { ...CEILING, algoFromMain: NEW_GRANT_ALGO - 1n } })
     await approve(a)
     expectNothingMoved(a)
     expect(getApprovalState()).toMatchObject({
@@ -494,10 +527,10 @@ describe('approve, funding', () => {
     })
   })
 
-  // The app holds the card's key and can empty the card after the page read
-  // it. The same target would then take far more USDC than the page showed.
+  // The app can spend the grant after the page read it. The same target would
+  // then take far more USDC than the page showed.
   it('signs nothing when the app would get more USDC than the user was shown', async () => {
-    const a = args({ ceiling: { ...CEILING, usdcToCard: 249_999n } })
+    const a = args({ ceiling: { ...CEILING, usdcToGrant: 249_999n } })
     await approve(a)
     expectNothingMoved(a)
     expect(getApprovalState()).toMatchObject({
@@ -521,12 +554,13 @@ describe('approve, funding', () => {
     })
   })
 
-  // runFunding records before it signs anything, so the copy may promise that
-  // nothing was sent. And no key goes to an app this device has not recorded.
+  // runFunding records before it sends a group, so the copy may promise that
+  // nothing was set aside. And no key goes to an app this device has not
+  // recorded.
   it.each([
-    ['a card about to be funded', snapshot()],
-    ['a card that needs nothing', SET_UP],
-  ])('says nothing was sent when %s cannot be saved on this device', async (_name, read) => {
+    ['a grant about to be made', snapshot()],
+    ['a grant that needs nothing', SET_UP],
+  ])('says nothing was set aside when %s cannot be saved on this device', async (_name, read) => {
     const a = args({
       fund: fund(
         {
@@ -542,7 +576,8 @@ describe('approve, funding', () => {
     expectNothingMoved(a)
     expect(getApprovalState()).toEqual({
       kind: 'error',
-      message: 'Could not save this app on this device, so nothing was sent. Try again.',
+      message:
+        'Could not save this app on this device, so nothing was set aside for it. Try again.',
     })
   })
 
@@ -553,7 +588,7 @@ describe('approve, funding', () => {
     })
     const after = snapshot({
       network: 'mainnet',
-      main: { ...snapshot().main, balance: 1_000_000n + NEW_CARD_ALGO },
+      main: { ...snapshot().main, balance: 1_000_000n + NEW_GRANT_ALGO },
     })
     const readSnapshot = vi
       .fn<ApproveArgs['fund']['readSnapshot']>()
@@ -578,7 +613,8 @@ describe('approve, funding', () => {
       'record',
       'swap',
       'send',
-      'seed:https://app.example.com:0',
+      'refund',
+      'seed:https://app.example.com:12',
       'post',
       'unlock',
     ])
@@ -634,7 +670,7 @@ describe('approve, funding', () => {
       const a = swapArgs({ swap: unsigned() })
       expect(await stagesDuring(a)).not.toContain('confirming')
       expect(a.fund.send).not.toHaveBeenCalled()
-      expect(a.connectSeed).not.toHaveBeenCalled()
+      expect(a.connectGrantSeed).not.toHaveBeenCalled()
       expect(postMessage).not.toHaveBeenCalled()
       expect(getApprovalState()).toEqual({ kind: 'error', message: NOTHING_LEFT })
     })
@@ -645,7 +681,7 @@ describe('approve, funding', () => {
         watchSwap: vi.fn(async () => ({ kind: 'expired' as const })),
       })
       expect((await stagesDuring(a)).at(-1)).toBe('confirming')
-      expect(a.connectSeed).not.toHaveBeenCalled()
+      expect(a.connectGrantSeed).not.toHaveBeenCalled()
       expect(getApprovalState()).toEqual({ kind: 'error', message: NOTHING_LEFT })
     })
 
@@ -653,11 +689,11 @@ describe('approve, funding', () => {
     it('says it could not confirm the conversion when the watch cannot tell', async () => {
       const a = swapArgs({ swap: lostAfterSigning() })
       expect((await stagesDuring(a)).at(-1)).toBe('confirming')
-      expect(a.connectSeed).not.toHaveBeenCalled()
+      expect(a.connectGrantSeed).not.toHaveBeenCalled()
       expect(getApprovalState()).toEqual({
         kind: 'error',
         message:
-          'Could not confirm the conversion of USDC to ALGO. Nothing was sent to the app. Wait a minute, then check the amounts and try again.',
+          'Could not confirm the conversion of USDC to ALGO. Nothing was set aside for the app. Wait a minute, then check the amounts and try again.',
       })
     })
 
@@ -667,18 +703,18 @@ describe('approve, funding', () => {
       await approve(a)
       expect(a.fund.readSnapshot).toHaveBeenCalledTimes(6)
       expect(a.fund.send).not.toHaveBeenCalled()
-      expect(a.connectSeed).not.toHaveBeenCalled()
+      expect(a.connectGrantSeed).not.toHaveBeenCalled()
       expect(getApprovalState()).toEqual({
         kind: 'error',
         message:
-          'Your USDC was converted to ALGO, but ZeroSignal could not read your account afterwards, so nothing was sent to the app. Check the amounts and try again.',
+          'Your USDC was converted to ALGO, but ZeroSignal could not read your account afterwards, so nothing was set aside for the app. Check the amounts and try again.',
       })
     })
   })
 
-  // The key is the app's licence to spend the card. An unfunded card's key
-  // would read to the app as a working payer.
-  it('hands out no key when the fund fails', async () => {
+  // An app handed the token of a grant that was never made would take it for a
+  // working one.
+  it('hands out no key when the send fails', async () => {
     const a = args({
       fund: fund({
         send: vi.fn(async () => {
@@ -687,7 +723,7 @@ describe('approve, funding', () => {
       }),
     })
     await approve(a)
-    expect(a.connectSeed).not.toHaveBeenCalled()
+    expect(a.connectGrantSeed).not.toHaveBeenCalled()
     expect(postMessage).not.toHaveBeenCalled()
     expect(getApprovalState()).toMatchObject({
       kind: 'error',
@@ -699,7 +735,7 @@ describe('approve, funding', () => {
     // Not "nothing left your account": a conversion may already have run in
     // this approval, before the group.
     const NOT_SENT =
-      'The payment to the app did not go through, so nothing was sent to the app. Check the amounts and try again.'
+      'The payment did not go through, so nothing was set aside for the app. Check the amounts and try again.'
 
     it.each([
       ['never signed', new GroupNotSentError(new Error('cancelled'))],
@@ -714,7 +750,7 @@ describe('approve, funding', () => {
         }),
       })
       await approve(a)
-      expect(a.connectSeed).not.toHaveBeenCalled()
+      expect(a.connectGrantSeed).not.toHaveBeenCalled()
       expect(postMessage).not.toHaveBeenCalled()
       expect(getApprovalState()).toEqual({ kind: 'error', message: NOT_SENT })
     })
@@ -729,11 +765,11 @@ describe('approve, funding', () => {
         }),
       })
       await approve(a)
-      expect(a.connectSeed).not.toHaveBeenCalled()
+      expect(a.connectGrantSeed).not.toHaveBeenCalled()
       expect(getApprovalState()).toEqual({
         kind: 'error',
         message:
-          'Could not confirm the payment to the app. Wait a minute, then check the amounts and try again.',
+          'Could not confirm the payment. Wait a minute, then check the amounts and try again.',
       })
     })
   })
@@ -760,7 +796,7 @@ describe('approve, funding', () => {
     })
   })
 
-  it('says the account is funded when the app’s window closes during the fund', async () => {
+  it('says the money is set aside when the app’s window closes during the send', async () => {
     const a = args({
       fund: fund({
         send: vi.fn(async () => {
@@ -772,7 +808,8 @@ describe('approve, funding', () => {
     expect(postMessage).not.toHaveBeenCalled()
     expect(getApprovalState()).toMatchObject({
       kind: 'error',
-      message: expect.stringContaining('Its account is funded'),
+      message:
+        'The app’s window closed before it got its key. The money is set aside: connect from the app again to hand the key over.',
     })
   })
 
@@ -792,12 +829,12 @@ describe('approve, funding', () => {
     })
   })
 
-  // The card is funded by then. The copy must not promise that approving again
-  // sends nothing: the app may have spent in between, and the page says what a
-  // retry would send.
-  it('says the account is funded when the key cannot be derived after the fund', async () => {
+  // The grant is funded by then. The copy must not promise that approving
+  // again sends nothing: the app may have spent in between, and the page says
+  // what a retry would send.
+  it('says the money is set aside when the key cannot be derived after the send', async () => {
     const a = args({
-      connectSeed: vi.fn(async () => {
+      connectGrantSeed: vi.fn(async () => {
         throw new Error('worker gone')
       }),
     })
@@ -805,7 +842,8 @@ describe('approve, funding', () => {
     expect(a.fund.send).toHaveBeenCalledTimes(1)
     expect(postMessage).not.toHaveBeenCalled()
     expect(getApprovalState()).toMatchObject({
-      message: expect.stringContaining('funded, but its key could not be created'),
+      message:
+        'The money is set aside, but the app’s key could not be created. Check the amounts and approve again.',
     })
   })
 
@@ -885,7 +923,7 @@ describe('approve after verifying in this window', () => {
   // is a new decision and gets its own prompt.
   it('is spent by the first approve', async () => {
     markVerifiedHere(ACCOUNT)
-    await approve(args({ fund: fund({}, snapshot({ cardClass: 'foreign' })) }))
+    await approve(args({ ceiling: { ...CEILING, algoFromMain: 0n } }))
     expect(getApprovalState()).toMatchObject({ kind: 'error' })
     const retry = args()
     await approve(retry)
@@ -922,37 +960,31 @@ describe('approve after verifying in this window', () => {
     markVerifiedHere(ACCOUNT)
     const a = args({ credentialId: null })
     await approve(a)
-    expect(a.connectSeed).not.toHaveBeenCalled()
+    expect(a.connectGrantSeed).not.toHaveBeenCalled()
     expect(postMessage).not.toHaveBeenCalled()
   })
 })
 
-describe('approve, what the card holds once connected', () => {
-  // The app can add to its own card; a reconnect that sends nothing must not
-  // tell the user it holds less than it does.
-  it('says what the card holds when that is more than the target', async () => {
-    const richer = snapshot({ ...SET_UP, card: { ...SET_UP.card, usdc: 400_000n } })
-    const a = args({ fund: fund({}, richer) })
+describe('approve, what the app can spend once connected', () => {
+  // The user can top a grant up past what the app asks for again; a reconnect
+  // that sends nothing must not tell them it holds less than it does.
+  it('says what the grant holds when that is more than the target', async () => {
+    const a = args({ fund: fund({}, withGrant({ usdcBalance: 400_000n })) })
     await approve(a)
     expect(a.fund.send).not.toHaveBeenCalled()
     expect(getApprovalState()).toMatchObject({ status: 'approved', usdc: 400_000n })
   })
 
-  // A group that only refills the card's deposit leaves its USDC as it was.
-  it('says what the card holds when a group refilled only its deposit', async () => {
-    const richer = snapshot({
-      ...SET_UP,
-      card: { ...SET_UP.card, usdc: 400_000n },
-      deposit: { algoBalance: 0n, openTickets: 0n },
-    })
-    const a = args({ fund: fund({}, richer) })
+  // A group that only refills the deposit leaves its USDC as it was.
+  it('says what the grant holds when a group refilled only its deposit', async () => {
+    const a = args({ fund: fund({}, withGrant({ usdcBalance: 400_000n, algoBalance: 0n })) })
     await approve(a)
     expect(a.fund.send).toHaveBeenCalledTimes(1)
     expect(vi.mocked(a.fund.send).mock.calls[0][0].usdcFromMain).toBe(0n)
     expect(getApprovalState()).toMatchObject({ status: 'approved', usdc: 400_000n })
   })
 
-  it('says the target when the approval brought the card to it', async () => {
+  it('says the target when the approval brought the grant to it', async () => {
     await approve(args({ targetUsdc: 250_000n }))
     expect(getApprovalState()).toMatchObject({ status: 'approved', usdc: 250_000n })
   })
@@ -971,7 +1003,7 @@ describe('deny', () => {
       status: 'denied',
       told: true,
       sent: null,
-      converted: false,
+      spent: false,
     })
   })
 
@@ -983,33 +1015,28 @@ describe('deny', () => {
       status: 'denied',
       told: false,
       sent: null,
-      converted: false,
+      spent: false,
     })
   })
 
   // The group landed and the key never reached the app: a cancel now leaves
-  // money in the card, and the page must say how much and what to do.
-  it('carries what reached the card into a cancel after a failed handover', async () => {
+  // money in the grant, and the page must say how much and what to do.
+  it('carries what was set aside into a cancel after a failed handover', async () => {
     const a = args({
-      connectSeed: vi.fn(async () => {
+      connectGrantSeed: vi.fn(async () => {
         throw new Error('worker gone')
       }),
     })
     await approve(a)
     const [plan] = vi.mocked(a.fund.send).mock.calls[0]
-    const toCard = plan.legs.reduce(
-      (sum, leg) => (leg.kind === 'pay-card' ? sum + leg.amount : sum),
-      0n,
-    )
-    // Only what pays the card: the group's fee goes to the network.
-    expect(toCard).toBeLessThan(plan.algoFromMain)
     deny(REQUEST)
     expect(getApprovalState()).toEqual({
       kind: 'done',
       status: 'denied',
       told: true,
-      sent: { usdc: plan.usdcFromMain, algo: toCard },
-      converted: false,
+      // The deposit alone: the group's fee goes to the network.
+      sent: { usdc: plan.usdcFromMain, algo: 606_200n },
+      spent: false,
     })
     expect(plan.usdcFromMain).toBe(250_000n)
   })
@@ -1037,6 +1064,8 @@ describe('deny', () => {
     ['not sent', () => new GroupNotSentError(new Error('no'))],
     ['refused by algod', () => new GroupRejectedError(400, 'overspend', ['TX'])],
     ['expired', () => new GroupExpiredError(['TX'], 9n)],
+    // A retry's own record, before its group: the first had been refused.
+    ['a retry could not record', () => new ConnectStoreError('the app list failed')],
   ])('says nothing was sent after a group %s', async (_name, error) => {
     const a = args({
       fund: fund({
@@ -1047,7 +1076,7 @@ describe('deny', () => {
     })
     await approve(a)
     deny(REQUEST)
-    expect(getApprovalState()).toMatchObject({ status: 'denied', sent: null, converted: false })
+    expect(getApprovalState()).toMatchObject({ status: 'denied', sent: null, spent: false })
   })
 
   // A swap that ran moved USDC into the account's own ALGO: the cancel must
@@ -1058,7 +1087,7 @@ describe('deny', () => {
     const after = () =>
       snapshot({
         network: 'mainnet',
-        main: { ...snapshot().main, balance: 1_000_000n + NEW_CARD_ALGO },
+        main: { ...snapshot().main, balance: 1_000_000n + NEW_GRANT_ALGO },
       })
     const swapping = (over: Partial<ApproveArgs['fund']>) => {
       const readSnapshot = vi
@@ -1081,7 +1110,7 @@ describe('deny', () => {
         }),
       )
       deny(REQUEST)
-      expect(getApprovalState()).toMatchObject({ sent: null, converted: true })
+      expect(getApprovalState()).toMatchObject({ sent: null, spent: true })
     })
 
     it('says a conversion may have run when the swap’s fate is unknown', async () => {
@@ -1094,7 +1123,7 @@ describe('deny', () => {
         }),
       )
       deny(REQUEST)
-      expect(getApprovalState()).toMatchObject({ sent: null, converted: true })
+      expect(getApprovalState()).toMatchObject({ sent: null, spent: true })
     })
 
     // The swap landed; the approval then stopped without a throw.
@@ -1118,7 +1147,7 @@ describe('deny', () => {
       expect(a.fund.swap).toHaveBeenCalledTimes(1)
       expect(a.fund.send).not.toHaveBeenCalled()
       deny(REQUEST)
-      expect(getApprovalState()).toMatchObject({ sent: null, converted: true })
+      expect(getApprovalState()).toMatchObject({ sent: null, spent: true })
     })
 
     it('says no conversion ran when the swap was never signed', async () => {
@@ -1130,7 +1159,7 @@ describe('deny', () => {
       await approve(a)
       expect(a.fund.send).not.toHaveBeenCalled()
       deny(REQUEST)
-      expect(getApprovalState()).toMatchObject({ sent: null, converted: false })
+      expect(getApprovalState()).toMatchObject({ sent: null, spent: false })
     })
 
     // The bar counts the swap's step, and never slides back when the account
@@ -1156,10 +1185,10 @@ describe('deny', () => {
 
   // Two approvals on one page, each landing and each failing at the handover:
   // the cancel counts both.
-  it('adds up what each approval on the page put in the card', async () => {
+  it('adds up what each approval on the page set aside', async () => {
     const failing = () =>
       args({
-        connectSeed: vi.fn(async () => {
+        connectGrantSeed: vi.fn(async () => {
           throw new Error('worker gone')
         }),
       })
@@ -1169,11 +1198,9 @@ describe('deny', () => {
     await approve(second)
     const [a] = vi.mocked(first.fund.send).mock.calls[0]
     const [b] = vi.mocked(second.fund.send).mock.calls[0]
-    const toCard = (plan: typeof a) =>
-      plan.legs.reduce((sum, leg) => (leg.kind === 'pay-card' ? sum + leg.amount : sum), 0n)
     deny(REQUEST)
     expect(getApprovalState()).toMatchObject({
-      sent: { usdc: a.usdcFromMain + b.usdcFromMain, algo: toCard(a) + toCard(b) },
+      sent: { usdc: a.usdcFromMain + b.usdcFromMain, algo: a.deposit + b.deposit },
     })
     expect(a.usdcFromMain).toBeGreaterThan(0n)
   })
@@ -1181,7 +1208,7 @@ describe('deny', () => {
   // Something that only may have happened never outranks what is known to.
   it('keeps what is known to have landed over a later send whose fate is unknown', async () => {
     const first = args({
-      connectSeed: vi.fn(async () => {
+      connectGrantSeed: vi.fn(async () => {
         throw new Error('worker gone')
       }),
     })
@@ -1200,7 +1227,7 @@ describe('deny', () => {
   })
 
   it('says nothing was sent after an approval refused at its checks', async () => {
-    const a = args({ ceiling: { ...CEILING, usdcToCard: 0n } })
+    const a = args({ ceiling: { ...CEILING, usdcToGrant: 0n } })
     await approve(a)
     expect(a.fund.send).not.toHaveBeenCalled()
     deny(REQUEST)

@@ -467,10 +467,10 @@ describe('worker-protocol connectKeys for the auxiliary slot', () => {
   })
 
   // Only the public keys may come from the auxiliary slot.
-  it('does not let connectSeed or connectSign read the auxiliary slot', async () => {
+  it('does not let a site’s grant key or connectSign read the auxiliary slot', async () => {
     await loadAuxiliary()
     for (const req of [
-      { type: 'connectSeed', origin: ORIGIN, generation: 0, slot: 'auxiliary' },
+      { type: 'connectGrantSeed', origin: ORIGIN, grantId: '7', slot: 'auxiliary' },
       {
         type: 'connectSign',
         origin: ORIGIN,

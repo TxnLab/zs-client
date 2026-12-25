@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 
-import { FUND_VALIDITY_ROUNDS } from './fund-group'
+import { GRANT_GROUP_ROUNDS } from './grant-send'
 import { GROUP_WATCH_MAX_WINDOW_ROUNDS, watchGroup, type GroupWatchDeps } from './group-watch'
 import { REVOKE_VALIDITY_ROUNDS } from './revoke-group'
 import { SWAP_VALIDITY_ROUNDS, watchSwap } from './swap-watch'
@@ -21,7 +21,7 @@ describe('watchGroup', () => {
   // undecided every time its confirmation was lost.
   it('waits out every window Connect signs', () => {
     expect(SWAP_VALIDITY_ROUNDS).toBeLessThanOrEqual(GROUP_WATCH_MAX_WINDOW_ROUNDS)
-    expect(FUND_VALIDITY_ROUNDS).toBeLessThanOrEqual(GROUP_WATCH_MAX_WINDOW_ROUNDS)
+    expect(GRANT_GROUP_ROUNDS).toBeLessThanOrEqual(GROUP_WATCH_MAX_WINDOW_ROUNDS)
     expect(REVOKE_VALIDITY_ROUNDS).toBeLessThanOrEqual(GROUP_WATCH_MAX_WINDOW_ROUNDS)
   })
 

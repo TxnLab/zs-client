@@ -13,8 +13,8 @@ import { costSummary, keptAfterSwap } from './cost-summary'
 /** The sentences that differ between callers. */
 export interface CostCardCopy {
   /**
-   * The ALGO row, when the plan pays the card ALGO. A function of the price so
-   * a setup deposit and a small fee refill can be told apart.
+   * The ALGO row, when any leaves the account. A function of the price so a
+   * setup deposit and the network's fees alone can be told apart.
    */
   algoRow: (price: FundingPrice) => { term: string; aside: string | null }
   /** Under "Converted to ALGO first". */
@@ -101,23 +101,23 @@ export function CostCardLoading() {
 /** What the total is made of. */
 function Details({ id, price, copy }: { id: string; price: FundingPrice; copy: CostCardCopy }) {
   const kept = keptAfterSwap(price)
-  const algo = price.plan.algoFromMain > 0n ? copy.algoRow(price) : null
+  const algo = price.algoFromMain > 0n ? copy.algoRow(price) : null
   return (
     <div
       id={id}
       className="border-border mt-3 flex flex-col gap-3 border-t pt-3 text-[13.5px] leading-5"
     >
       {price.plan.usdcFromMain > 0n ? (
-        <Row term="To the app" value={`$${formatUsdExact(price.plan.usdcFromMain)}`} />
+        <Row term="For the app to spend" value={`$${formatUsdExact(price.plan.usdcFromMain)}`} />
       ) : null}
       {algo ? (
         algo.aside ? (
           <div className="flex flex-col gap-1">
-            <Row term={algo.term} value={`${formatAlgoCeil(price.plan.algoFromMain)} ALGO`} />
+            <Row term={algo.term} value={`${formatAlgoCeil(price.algoFromMain)} ALGO`} />
             <Aside>{algo.aside}</Aside>
           </div>
         ) : (
-          <Row term={algo.term} value={`${formatAlgoCeil(price.plan.algoFromMain)} ALGO`} />
+          <Row term={algo.term} value={`${formatAlgoCeil(price.algoFromMain)} ALGO`} />
         )
       ) : null}
       {price.swapUsdc > 0n ? (
