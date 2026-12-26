@@ -1,6 +1,7 @@
 /**
  * Whether an account move may start, as far as the apps this account
- * connected go, and every sentence the move screens show about it.
+ * connected and the grants it made go, and every sentence the move screens
+ * show about it.
  *
  * Only the account that made a spending grant can switch it off, and each
  * holds at least its own deposit, so any grant the account owns holds a move
@@ -22,6 +23,7 @@
 import { resolveAlgodConfig, type Network } from '../algorand/algod'
 import { resolveEscrowAppId } from '../algorand/escrow-app-id'
 import { getRail } from '../rail/rail'
+import { listGrantNames, type GrantRef } from './agent-names'
 import {
   loadAppEntries,
   readAppRow,
@@ -76,7 +78,7 @@ function listed(names: string[]): string {
 }
 
 interface Blocking {
-  /** The app's site, or the grant's number where no record names it. */
+  /** The app's site, the user's name for a grant of their own, or a grant's number. */
   label: string
   /** An old account under a key ZeroSignal did not issue: nothing comes back from it. */
   foreign: boolean
@@ -98,7 +100,7 @@ function whatToDo(blocking: Blocking[]): string {
   return `${off}, and get back what is in ${listed(back)}.`
 }
 
-/** The account's grants, by the sites this device has recorded them for. */
+/** The account's grants, by the sites this device has recorded them for, or the user's own names. */
 async function blockingGrants(
   client: AppEntriesClient,
   args: { mainAddress: string; credentialId: string; network: Network; slot: AppEntriesSlot },
@@ -108,12 +110,15 @@ async function blockingGrants(
   if (grants.length === 0) return []
   const codec = await storeCodec(client, mainAddress, args.slot)
   const records = (await listConnected(credentialId, codec)).grants
+  const names = await listGrantNames(credentialId, codec)
   const appId = resolveEscrowAppId().toString()
   return grants.map(({ grantId }) => {
-    const record = records.find(
-      (r) => r.network === network && r.escrowAppId === appId && r.grantId === grantId,
-    )
-    const label = record === undefined ? `grant ${grantId}` : originLabel(record.origin)
+    const isThis = (r: GrantRef) =>
+      r.network === network && r.escrowAppId === appId && r.grantId === grantId
+    const origin = records.find(isThis)?.origin
+    const name = names.find(isThis)?.name
+    const label =
+      origin !== undefined ? originLabel(origin) : name ? `“${name}”` : `grant ${grantId}`
     return { label, foreign: false }
   })
 }
@@ -124,8 +129,8 @@ function blockedMessage(blocking: Blocking[], slot: AppEntriesSlot, onSolana: bo
   // were connected while it paid on Algorand, and only that rail reaches them.
   if (onSolana) {
     return slot === 'primary'
-      ? `${first} Switch this passkey back to paying on Algorand in Settings → Account first, then switch the apps off in Settings → App accounts.`
-      : `${first} Sign back in to this account, switch it back to paying on Algorand in Settings → Account, then switch the apps off in Settings → App accounts.`
+      ? `${first} Switch this passkey back to paying on Algorand in Settings → Account first, then do it in Settings → App accounts.`
+      : `${first} Sign back in to this account, switch it back to paying on Algorand in Settings → Account, then do it in Settings → App accounts.`
   }
   return slot === 'primary'
     ? first
@@ -147,7 +152,7 @@ function unreadable(err: unknown, slot: AppEntriesSlot): MoveGateResult {
   return {
     kind: 'unreadable',
     message:
-      'Couldn’t check the apps this account connected, so the move can’t start yet. Try again.',
+      'Couldn’t check this account’s apps and grants, so the move can’t start yet. Try again.',
     retryable: true,
   }
 }

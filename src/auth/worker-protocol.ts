@@ -16,8 +16,8 @@
  *
  * The rootKey and prfBytes never cross the port. Replies carry signatures and
  * public keys, except the deliberate secrets: `derive` (a purpose-bound AGE
- * identity), `connectGrantSeed` (a site's key on its spending grant, after UV)
- * and `exportPhrase`.
+ * identity), `connectGrantSeed` and `connectAgentSeed` (a key on a spending
+ * grant, after UV) and `exportPhrase`.
  *
  * The primary slot also yields the Solana account (`solanaKey`, `solanaSign`),
  * derived from the same `prfBytes` by the SDK's `solanaKeyFromEntropy`, so the
@@ -43,6 +43,7 @@ import { xhdRootFromPhrase } from '@txnlab/zerosignal/accounts/xhd'
 
 import { resolveEscrowAppId } from '../algorand/escrow-app-id'
 import { genesisHashOf, resolveNetwork } from '../algorand/network'
+import { MAX_AGENT_KEYS, deriveAgentKeySeed } from '../connect/agent-key'
 import { deriveGrantKeySeed, deriveGrantLease } from '../connect/grant-key'
 import { canonicalConnectOrigin } from '../connect/origin'
 import { connectOriginAllowed, connectOriginPolicy } from '../connect/origin-policy'
@@ -128,6 +129,20 @@ export type VaultRequest =
    */
   | { type: 'connectGrantSeed'; origin: string; grantId: string }
   /**
+   * The public keys numbered `from` to `from + count - 1` of a spending grant
+   * the user made themselves (`../connect/agent-key.ts`), whether or not they
+   * were ever put on it. From the primary rootKey, for this build's network
+   * and escrow app. No key material crosses the port, so this needs no UV.
+   */
+  | { type: 'connectAgentKeys'; grantId: string; from: number; count: number }
+  /**
+   * The Ed25519 seed of one such key, for the user to give a CI job or another
+   * agent. The page that asks must have run a fresh UV assertion first, as for
+   * `exportPhrase`. No origin policy applies: the seed goes to the user, on
+   * this page, and to no other origin.
+   */
+  | { type: 'connectAgentSeed'; grantId: string; index: number }
+  /**
    * ZeroSignal Connect, for the accounts it gave apps before spending grants
    * ("cards"): the public keys for one origin and generation, the
    * card's and its tombstone key's (`../connect/tombstone.ts`). No key
@@ -211,6 +226,8 @@ export interface VaultResponseByType {
   derive: { identity: string }
   connectGrantKeys: { keys: number[][]; lease: number[] }
   connectGrantSeed: { seed: number[]; publicKey: number[] }
+  connectAgentKeys: { keys: number[][] }
+  connectAgentSeed: { seed: number[]; publicKey: number[] }
   connectKeys: { card: number[]; tombstone: number[] }
   connectSign: { signature: number[] }
   clear: { ok: true }
@@ -492,6 +509,53 @@ export function handleMessage(port: MessagePortLike, data: unknown) {
           seed = deriveGrantKeySeed(key, scope, data.grantId)
           replySuccess({
             type: 'connectGrantSeed',
+            seed: Array.from(seed),
+            publicKey: Array.from(ed25519.getPublicKey(seed)),
+          })
+        }
+      } catch (err) {
+        if (err instanceof ConnectDerivationError) {
+          replyError('invalid-connect-request', err.message)
+        } else {
+          replyError('internal', err instanceof Error ? err.message : String(err))
+        }
+      } finally {
+        seed?.fill(0)
+      }
+      break
+    }
+    case 'connectAgentKeys':
+    case 'connectAgentSeed': {
+      // The literal, for the reason the card's requests below give.
+      if (import.meta.env.VITE_ZS_CONNECT !== '1') {
+        replyError('unknown-message', `unknown message type: ${data.type}`)
+        return
+      }
+      const key = state.rootKey
+      if (!key) {
+        replyError('no-session-key', 'no primary session key loaded')
+        return
+      }
+      let seed: Uint8Array | null = null
+      try {
+        const scope = { network: resolveNetwork(), escrowAppId: resolveEscrowAppId() }
+        if (data.type === 'connectAgentKeys') {
+          // Before the loop: a page's absurd count must not hold the worker,
+          // which every tab signs through.
+          if (!Number.isInteger(data.count) || data.count < 1 || data.count > MAX_AGENT_KEYS) {
+            throw new ConnectDerivationError(`not a number of agent keys: ${data.count}`)
+          }
+          const keys: number[][] = []
+          for (let i = 0; i < data.count; i++) {
+            seed = deriveAgentKeySeed(key, scope, data.grantId, data.from + i)
+            keys.push(Array.from(ed25519.getPublicKey(seed)))
+            seed.fill(0)
+          }
+          replySuccess({ type: 'connectAgentKeys', keys })
+        } else {
+          seed = deriveAgentKeySeed(key, scope, data.grantId, data.index)
+          replySuccess({
+            type: 'connectAgentSeed',
             seed: Array.from(seed),
             publicKey: Array.from(ed25519.getPublicKey(seed)),
           })

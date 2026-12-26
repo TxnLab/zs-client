@@ -126,6 +126,17 @@ describe('runTopUp, before the lock', () => {
     expect(fund.send).not.toHaveBeenCalled()
   })
 
+  // The list says which sites may connect; a grant of the user's own has none.
+  it('asks the origin list nothing about a grant of the user’s own', async () => {
+    const { withLock, args } = harness()
+    const own = { origin: null, policy: { kind: 'none' as const } }
+    expect(await runTopUp(args(own))).toMatchObject({ kind: 'added' })
+    expect(withLock).toHaveBeenCalledTimes(1)
+    expect(await runTopUp(args({ ...own, rail: 'solana' }))).toMatchObject({
+      reason: 'not-algorand',
+    })
+  })
+
   it('judges the origin for the row’s network', async () => {
     const { withLock, args } = harness()
     const local = { origin: 'http://localhost:5173', policy: { kind: 'any' as const } }

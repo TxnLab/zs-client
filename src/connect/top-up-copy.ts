@@ -25,6 +25,9 @@ import { ConnectLockError } from './op-lock'
 import { GroupExpiredError, GroupNotSentError, GroupRejectedError } from './send-group'
 import type { TopUpRefusal } from './top-up'
 
+/** What a sentence calls the thing the money is for: a connected app, or the user's own grant. */
+export type Subject = 'app' | 'grant'
+
 export const TOP_UP_LABEL = 'Top up'
 
 export const TOP_UP_STAGE_LABEL: Record<FundStage, string> = {
@@ -69,18 +72,16 @@ export const SWAP_FAILED_COPY =
 /** The popup's. */
 export const QUOTE_FAILED_COPY = 'Could not get a price for converting USDC to ALGO. Try again.'
 
-const PIN_REFUSAL_COPY: Record<PinRefusal, string> = {
-  network: WRONG_NETWORK_COPY,
-  'switched-off': 'This app has been switched off, so it can’t be topped up.',
-}
-
-export function pinRefusalCopy(reason: PinRefusal): string {
-  return PIN_REFUSAL_COPY[reason]
+export function pinRefusalCopy(reason: PinRefusal, subject: Subject = 'app'): string {
+  return reason === 'network'
+    ? WRONG_NETWORK_COPY
+    : `This ${subject} has been switched off, so it can’t be topped up.`
 }
 
 const NOTHING_SENT = 'Nothing was sent.'
 
-const CONVERTED = 'Some of your USDC was converted to ALGO first. That ALGO is in your account.'
+export const CONVERTED =
+  'Some of your USDC was converted to ALGO first. That ALGO is in your account.'
 
 export interface TopUpFailure {
   message: string
@@ -101,19 +102,17 @@ function withConversion(line: Line, converted: boolean): TopUpFailure {
   return { message, retryable: line.retryable }
 }
 
-const pinLine = (reason: PinRefusal): Line => ({
-  message: `${PIN_REFUSAL_COPY[reason]} ${NOTHING_SENT}`,
+const pinLine = (reason: PinRefusal, subject: Subject): Line => ({
+  message: `${pinRefusalCopy(reason, subject)} ${NOTHING_SENT}`,
   // A switch-off is for good.
   retryable: reason !== 'switched-off',
 })
 
-const OVER_LIMIT = 'Your account can’t give this app that much any more, so nothing was sent.'
-
-function refusalLine(reason: TopUpRefusal): Line {
+function refusalLine(reason: TopUpRefusal, subject: Subject): Line {
   switch (reason) {
     case 'network':
     case 'switched-off':
-      return pinLine(reason)
+      return pinLine(reason, subject)
     case 'costs-more':
       return {
         message:
@@ -122,10 +121,13 @@ function refusalLine(reason: TopUpRefusal): Line {
       }
     case 'over-max':
     case 'no-usdc':
-      return { message: OVER_LIMIT, retryable: true }
+      return {
+        message: `Your account can’t give this ${subject} that much any more, so nothing was sent.`,
+        retryable: true,
+      }
     case 'needs-algo':
       return {
-        message: `Your account needs more ALGO to top this app up. ${NOTHING_SENT}`,
+        message: `Your account needs more ALGO to top this ${subject} up. ${NOTHING_SENT}`,
         retryable: true,
       }
     case 'account-changed':
@@ -134,8 +136,7 @@ function refusalLine(reason: TopUpRefusal): Line {
       return { message: DELISTED_LINE, retryable: false }
     case 'not-algorand':
       return {
-        message:
-          'This passkey pays on Solana. Only an account that pays on Algorand can top up an app.',
+        message: `This passkey pays on Solana. Only an account that pays on Algorand can top up ${subject === 'app' ? 'an app' : 'a grant'}.`,
         retryable: false,
       }
     case 'no-credential':
@@ -143,20 +144,25 @@ function refusalLine(reason: TopUpRefusal): Line {
   }
 }
 
-export function topUpRefusalCopy(reason: TopUpRefusal, opts: { converted: boolean }): TopUpFailure {
-  return withConversion(refusalLine(reason), opts.converted)
+export function topUpRefusalCopy(
+  reason: TopUpRefusal,
+  opts: { converted: boolean; subject?: Subject },
+): TopUpFailure {
+  return withConversion(refusalLine(reason, opts.subject ?? 'app'), opts.converted)
 }
 
-const ANYTHING_ELSE = 'Could not read this app’s balance, so nothing was sent. Try again.'
-
-function failureLine(err: unknown, stage: FundStage): Line {
-  if (err instanceof PinnedGrantError) return refusalLine(err.reason)
+function failureLine(err: unknown, stage: FundStage, subject: Subject): Line {
+  const unread = {
+    message: `Could not read this ${subject}’s balance, so nothing was sent. Try again.`,
+    retryable: true,
+  }
+  if (err instanceof PinnedGrantError) return refusalLine(err.reason, subject)
   if (err instanceof ConnectLockError) {
     return err.reason === 'busy'
       ? { message: LOCK_BUSY_COPY, retryable: true }
       : { message: LOCK_UNSUPPORTED_COPY, retryable: false }
   }
-  if (err instanceof AccountChangedError) return refusalLine('account-changed')
+  if (err instanceof AccountChangedError) return refusalLine('account-changed', subject)
   // Safe at any stage: runFundingAdding records before it signs anything.
   if (err instanceof ConnectStoreError) return { message: STORE_FAILED_COPY, retryable: true }
   if (err instanceof ConnectWrongNetworkError) {
@@ -167,7 +173,7 @@ function failureLine(err: unknown, stage: FundStage): Line {
     return { message: SWAP_FAILED_COPY, retryable: true, speaksOfConversion: true }
   }
   // The swap landed; the read after it did not.
-  if (err instanceof AfterSwapReadError) return { message: ANYTHING_ELSE, retryable: true }
+  if (err instanceof AfterSwapReadError) return unread
   // Asked for before any swap is signed or any group sent.
   if (err instanceof QuoteFailedError) {
     return { message: QUOTE_FAILED_COPY, retryable: true, speaksOfConversion: true }
@@ -189,8 +195,7 @@ function failureLine(err: unknown, stage: FundStage): Line {
     case 'confirming':
       // "Confirm": a swap the watch could not decide can still land.
       return {
-        message:
-          'Could not confirm the conversion of USDC to ALGO. Nothing was sent to the app. Wait a minute, then try again.',
+        message: `Could not confirm the conversion of USDC to ALGO. Nothing was sent to the ${subject}. Wait a minute, then try again.`,
         retryable: true,
         speaksOfConversion: true,
       }
@@ -203,7 +208,7 @@ function failureLine(err: unknown, stage: FundStage): Line {
         retryable: true,
       }
     case 'checking':
-      return { message: ANYTHING_ELSE, retryable: true }
+      return unread
   }
 }
 
@@ -211,9 +216,9 @@ function failureLine(err: unknown, stage: FundStage): Line {
 export function topUpFailureCopy(
   err: unknown,
   stage: FundStage,
-  opts: { converted: boolean },
+  opts: { converted: boolean; subject?: Subject },
 ): TopUpFailure {
-  return withConversion(failureLine(err, stage), opts.converted)
+  return withConversion(failureLine(err, stage, opts.subject ?? 'app'), opts.converted)
 }
 
 // The dialog.
@@ -242,18 +247,20 @@ export function topUpLimit(addUsdc: bigint): string {
 export const NOT_AN_AMOUNT = 'Enter an amount in dollars.'
 
 /** The popup's, with Try again. */
-export const READ_FAILED_COPY = 'Could not read what this app already has.'
-
-const PRICE_NOTE: Record<SnapshotRefusal, string> = {
-  // The popup's.
-  'over-max': 'That is more than your account can give this app.',
-  'no-usdc': 'Add money to your ZeroSignal account before topping up an app.',
-  'needs-algo': 'Your account needs more ALGO to top this app up.',
-}
+export const readFailedCopy = (subject: Subject) =>
+  `Could not read what this ${subject} already has.`
 
 /** Why Top up is off for the amount typed, from the read alone. */
-export function topUpPriceNote(refusal: SnapshotRefusal): string {
-  return PRICE_NOTE[refusal]
+export function topUpPriceNote(refusal: SnapshotRefusal, subject: Subject = 'app'): string {
+  switch (refusal) {
+    case 'over-max':
+      // The popup's.
+      return `That is more than your account can give this ${subject}.`
+    case 'no-usdc':
+      return `Add money to your ZeroSignal account before topping up ${subject === 'app' ? 'an app' : 'a grant'}.`
+    case 'needs-algo':
+      return `Your account needs more ALGO to top this ${subject} up.`
+  }
 }
 
 export const TOP_UP_SWAP_ASIDE =

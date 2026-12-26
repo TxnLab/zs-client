@@ -4,10 +4,11 @@
 // the chat DB's `DB_VERSION` is untouched and an account move starts the new
 // profile with no list rather than ciphertext it cannot open.
 //
-// It holds two kinds of row. A grant's (version 2) names the site a spending
+// It holds three kinds of row. A grant's (version 2) names the site a spending
 // grant was made for, which nothing on chain says. A card's (version 1) is of
 // an account an earlier build gave an app: read, so Settings can still switch
-// it off, and never written.
+// it off, and never written. The third (version 3) is the user's own name for a
+// grant they made themselves, and is ./agent-names's.
 //
 // **The origin is the secret; the id is not.** A row is keyed in the clear by
 // what is public on chain: the network and the grant's number, or the card's
@@ -32,15 +33,15 @@
 // length would name the app. The plaintext is padded with trailing spaces to
 // `SEALED_PLAINTEXT_LENGTH`, which `JSON.parse` ignores.
 //
-// Nothing here deletes a row. A row that does not open (another key, another
-// version) is skipped when listing, never removed, so a profile that comes
-// back finds it. Save never deletes either, but it does decide what to do with
-// a row it cannot read: one of a later version makes it throw and write
-// nothing, because this writer must not replace what a later build stored; one
-// of its own version that fails to open (corrupt, or sealed under a key this
-// profile no longer derives) is overwritten with `addedAt` restarted, because
-// it was already unreadable and refusing would stop this device ever recording
-// that grant again.
+// Nothing here deletes a site's row or a card's. A row that does not open
+// (another key, another version) is skipped when listing, never removed, so a
+// profile that comes back finds it. Save never deletes either, but it does
+// decide what to do with a row it cannot read: one of a later version makes it
+// throw and write nothing, because this writer must not replace what a later
+// build stored; one of its own version that fails to open (corrupt, or sealed
+// under a key this profile no longer derives) is overwritten with `addedAt`
+// restarted, because it was already unreadable and refusing would stop this
+// device ever recording that grant again.
 //
 // An account move (`migration/discard-source.ts`) does not delete this
 // database, unlike the connectors one. Its rows are the device's only pointer
@@ -184,7 +185,10 @@ function openDb(credentialId: string): Promise<IDBDatabase> {
   })
 }
 
-async function withDb<T>(credentialId: string, fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+export async function withDb<T>(
+  credentialId: string,
+  fn: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
   const db = await openDb(credentialId)
   try {
     return await fn(db)
@@ -196,7 +200,7 @@ async function withDb<T>(credentialId: string, fn: (db: IDBDatabase) => Promise<
 }
 
 /** Resolved on commit, not on the request: an aborted write must not read as saved. */
-function run<T>(
+export function run<T>(
   db: IDBDatabase,
   mode: IDBTransactionMode,
   op: (store: IDBObjectStore) => IDBRequest<T>,

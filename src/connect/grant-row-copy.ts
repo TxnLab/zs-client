@@ -14,10 +14,10 @@ import {
   type SwitchOffCopy,
 } from './app-row-copy'
 import type { GrantOffOutcome } from './grant-off'
-import type { OperatorsOutcome } from './grant-owner'
+import type { GrantChangeOutcome } from './grant-owner'
 import type { GrantRow } from './grant-rows'
 import type { GrantProgress } from './grant-runs'
-import { ACCOUNT_CHANGED_COPY, DELISTED_LINE } from './top-up-copy'
+import { ACCOUNT_CHANGED_COPY, DELISTED_LINE, type Subject } from './top-up-copy'
 
 export type GrantControl = 'switch-off' | 'get-rest' | 'release'
 
@@ -32,9 +32,11 @@ export const OPERATORS_LABEL = 'Operators'
 const count = (n: number | bigint, one: string, many: string) =>
   `${n} ${BigInt(n) === 1n ? one : many}`
 
-/** The row's name: the site's, or the grant's number where no record names it. */
-export const grantTitle = (row: Pick<GrantRow, 'grantId' | 'origin'>, originLabel: string) =>
-  row.origin === null ? `Grant ${row.grantId}` : originLabel
+/** The row's name: the site's, the user's own, or the grant's number where no record names it. */
+export const grantTitle = (
+  row: Pick<GrantRow, 'grantId' | 'origin' | 'agent'>,
+  originLabel: string,
+) => (row.origin === null ? row.agent?.name || `Grant ${row.grantId}` : originLabel)
 
 /** Beside the balance: whom the app may pay. */
 export function operatorsLine(row: Pick<GrantRow, 'operators'>): string {
@@ -54,9 +56,16 @@ const RECORDS_UNREAD =
  */
 const paysAnOperator = (row: GrantRow) => row.overdue.some((t) => t.verdict === 'settleLapsed')
 
-function overdueLine(row: GrantRow): string | null {
+export function overdueLine(row: GrantRow): string | null {
   const n = row.overdue.length
   if (n === 0) return null
+  if (row.agent) {
+    const [requests, was, it] =
+      n === 1 ? ['A request', 'was', 'it'] : [`${n} requests`, 'were', 'them']
+    return paysAnOperator(row)
+      ? `${requests} made with this grant ${was} never closed. Free ${it} up to pay what is owed and put the rest back in the grant.`
+      : `${requests} made with this grant ${was} never answered. Free ${it} up to put the money back in the grant.`
+  }
   if (paysAnOperator(row)) {
     return n === 1
       ? 'A request the app started was never closed. Free it up to pay its operator and give the app the rest back.'
@@ -81,6 +90,28 @@ export interface GrantRowView {
   working: string | null
 }
 
+/** What a switched-off grant's row says of the money still in it. */
+export function switchedOffLines(row: GrantRow): string[] {
+  if (row.usdcStuck) return ['Its USDC can’t come back until your account can hold USDC.']
+  const lines: string[] = []
+  if (row.state === 'waiting') {
+    lines.push(`Waiting for ${row.agent ? 'an open request' : 'a request the app started'}.`)
+  }
+  const rest = stillToCome(row.backNow.usdc, row.backNow.algo + row.backLater)
+  if (rest !== null) lines.push(rest)
+  return lines
+}
+
+/** What gets a grant's money out, or back into it, that its row can offer now. */
+export function grantControls(row: GrantRow): GrantControl[] {
+  const active = row.state === 'on' || row.state === 'stopped'
+  if (active) return row.overdue.length > 0 ? ['release', 'switch-off'] : ['switch-off']
+  // A waiting grant whose request is overdue can be finished now: the run ends
+  // the request first.
+  const canFinish = row.state === 'ready' || row.overdue.length > 0
+  return canFinish && !row.usdcStuck ? ['get-rest'] : []
+}
+
 /** `originAllowed`: the row's origin is on the build's list (./origin-policy) for its network. */
 export function grantRowView(
   row: GrantRow,
@@ -97,12 +128,8 @@ export function grantRowView(
     details.push(operatorsLine(row))
   } else if (row.state === 'stopped') {
     details.push('Its key no longer works. Switch it off to get back what is in it.')
-  } else if (row.usdcStuck) {
-    details.push('Its USDC can’t come back until your account can hold USDC.')
   } else {
-    const rest = stillToCome(row.backNow.usdc, row.backNow.algo + row.backLater)
-    if (row.state === 'waiting') details.push('Waiting for a request the app started.')
-    if (rest !== null) details.push(rest)
+    details.push(...switchedOffLines(row))
   }
   const overdue = active ? overdueLine(row) : null
   if (overdue !== null) details.push(overdue)
@@ -112,19 +139,11 @@ export function grantRowView(
   // changes the grant, never what gets it out: a top-up can fail for good for
   // a reason that has nothing to do with switching the app off.
   const again = settled && !(progress.kind === 'failed' && !progress.retryable)
-  const controls: GrantControl[] = []
-  if (settled) {
-    if (overdue !== null) controls.push('release')
-    if (active) controls.push('switch-off')
-    // A waiting grant whose request is overdue can be finished now: the run
-    // ends the request first.
-    else if (row.state === 'ready' || row.overdue.length > 0) controls.push('get-rest')
-  }
   return {
     side: active ? 'balance' : 'switched-off',
     details,
     failure: progress.kind === 'failed' ? progress.message : null,
-    controls: row.usdcStuck && !active ? [] : controls,
+    controls: settled ? grantControls(row) : [],
     topUp: again && on && row.origin !== null && originAllowed,
     operators: again && on && row.origin !== null,
     working: progress.kind === 'working' ? progress.label : null,
@@ -164,7 +183,8 @@ export function grantSwitchOffCopy(originLabel: string, row: GrantRow): SwitchOf
       refusal: `Your account needs ${formatAlgoCeil(row.shortfall)} more ALGO to switch this off. Add some, then try again.`,
     }
   }
-  const stops = 'The key the app holds stops working at once.'
+  const what = row.agent ? 'Every secret for this grant' : 'The key the app holds'
+  const stops = `${what} stops working at once.`
   const body: string[] = []
   // The run ends the overdue ones itself. Only the others are waited for.
   const inTime = row.openTickets - BigInt(row.overdue.length)
@@ -172,21 +192,22 @@ export function grantSwitchOffCopy(originLabel: string, row: GrantRow): SwitchOf
   if (row.usdcStuck) {
     body.push(`${stops} Your account can’t hold USDC, so what was set aside can’t come back yet.`)
   } else if (inTime > 0n) {
+    const started = row.agent ? 'still open' : 'the app started'
     const requests =
       inTime === 1n
-        ? 'the request the app started finishes. That request is still paid for, at up to its reserved price.'
-        : `the ${inTime} requests the app started finish. Those are still paid for, at up to their reserved prices.`
+        ? `the request ${started} finishes. That request is still paid for, at up to its reserved price.`
+        : `the ${inTime} requests ${started} finish. Those are still paid for, at up to their reserved prices.`
     body.push(`${stops} ${backNowAndAfter(row)} ${requests}`)
     if (held !== null) body.push(`${capitalized(held)} comes back now too.`)
   } else {
-    const what = amountPhrase(row.backNow.usdc, row.backNow.algo + row.backLater)
+    const back = amountPhrase(row.backNow.usdc, row.backNow.algo + row.backLater)
     body.push(
-      what === null
+      back === null
         ? stops
-        : `The key the app holds stops working at once, and what was set aside comes back to your balance: ${what.text}${held === null ? '' : `, and ${held}`}.`,
+        : `${what} stops working at once, and what was set aside comes back to your balance: ${back.text}${held === null ? '' : `, and ${held}`}.`,
     )
   }
-  if (row.origin === null) {
+  if (row.origin === null && !row.agent) {
     body.push('This device can’t say which app or tool uses it. Whatever does stops working.')
   }
   return { title, body, refusal: null }
@@ -209,7 +230,7 @@ const ACCOUNT_CHANGED: RunResult = {
   retryable: false,
 }
 
-export function grantOffResult(outcome: GrantOffOutcome): RunResult {
+export function grantOffResult(outcome: GrantOffOutcome, subject: Subject = 'app'): RunResult {
   switch (outcome.kind) {
     case 'done':
     case 'finishing':
@@ -225,7 +246,7 @@ export function grantOffResult(outcome: GrantOffOutcome): RunResult {
         case 'main-usdc-not-opted-in':
           return {
             kind: 'failed',
-            message: 'Your account can’t hold USDC, so this app’s USDC can’t come back to it.',
+            message: `Your account can’t hold USDC, so this ${subject}’s USDC can’t come back to it.`,
             retryable: false,
           }
       }
@@ -238,10 +259,17 @@ export function closedLine(name: string, returned: { usdc: bigint; algo: bigint 
   return `${name}: ${SWITCHED_OFF.toLowerCase()}.${back === null ? '' : ` ${back}`}`
 }
 
-export function operatorsResult(outcome: OperatorsOutcome): RunResult {
+export const OPERATORS_CHANGED = 'Operators changed.'
+
+/** `changed`: what to say when the group landed. */
+export function changeResult(
+  outcome: GrantChangeOutcome,
+  changed: string,
+  subject: Subject = 'app',
+): RunResult {
   switch (outcome.kind) {
     case 'changed':
-      return { kind: 'finished', message: 'Operators changed.' }
+      return { kind: 'finished', message: changed }
     case 'nothing-to-do':
       return { kind: 'finished', message: null }
     case 'refused':
@@ -253,19 +281,33 @@ export function operatorsResult(outcome: OperatorsOutcome): RunResult {
         case 'switched-off':
           return {
             kind: 'failed',
-            message: 'This app has been switched off, so nothing was changed.',
+            message: `This ${subject} has been switched off, so nothing was changed.`,
             retryable: false,
+          }
+        case 'costs-more':
+          return {
+            kind: 'failed',
+            message:
+              'The cost changed before this was sent, so nothing was changed. Check it and try again.',
+            retryable: true,
+          }
+        case 'no-secret':
+          return {
+            kind: 'failed',
+            message:
+              'None of this grant’s secrets work any more, so nothing was changed. Make one in Secrets, then try again.',
+            retryable: true,
           }
       }
   }
 }
 
-export function releaseResult(ended: number): RunResult {
+export function releaseResult(ended: number, subject: Subject = 'app'): RunResult {
   return {
     kind: 'finished',
     message:
       ended === 0
         ? null
-        : `${count(ended, 'request', 'requests')} freed up. The app has the unspent money back.`,
+        : `${count(ended, 'request', 'requests')} freed up. The ${subject} has the unspent money back.`,
   }
 }

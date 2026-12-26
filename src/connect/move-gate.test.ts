@@ -21,6 +21,7 @@ const m = vi.hoisted(() => ({
   rows: new Map<string, RevokeRowState | Error>(),
   readRow: vi.fn(),
   records: [] as ConnectGrant[],
+  names: [] as unknown[],
   owned: [] as OwnedGrant[],
   readOwner: vi.fn(),
   listConnected: vi.fn(),
@@ -46,6 +47,7 @@ vi.mock('../rail/rail', () => ({
 vi.mock('./app-store', () => ({
   listConnected: (cred: string, codec: unknown) => m.listConnected(cred, codec),
 }))
+vi.mock('./agent-names', () => ({ listGrantNames: async () => m.names }))
 vi.mock('./grant-owner', () => ({ readOwner: (args: unknown) => m.readOwner(args) }))
 vi.mock('../algorand/escrow-app-id', () => ({ resolveEscrowAppId: () => 3628061142n }))
 vi.mock('./connect-codecs', () => ({
@@ -134,6 +136,7 @@ beforeEach(() => {
   m.apps = []
   m.rows.clear()
   m.records = []
+  m.names = []
   m.owned = []
   m.readOwner.mockReset().mockImplementation(async () => ({ grants: m.owned }))
   m.listConnected.mockReset().mockImplementation(async () => ({ cards: m.apps, grants: m.records }))
@@ -345,6 +348,30 @@ describe('checkConnectMoveGate: the grants the account owns', () => {
     })
   })
 
+  it('says the user’s own name for a grant of theirs, or its number without one', async () => {
+    const named = (over = {}) => ({
+      network: 'mainnet',
+      escrowAppId: '3628061142',
+      grantId: '7',
+      name: 'Nightly CI',
+      ...over,
+    })
+    m.owned = [ownedGrant(), ownedGrant({ id: 8n }), ownedGrant({ id: 9n })]
+    m.names = [
+      named(),
+      named({ grantId: '8', name: '' }),
+      named({ grantId: '9', network: 'testnet' }),
+    ]
+    expect(await gate()).toMatchObject({
+      message:
+        'Before you move, switch off “Nightly CI”, grant 8 and grant 9 and get back what is in them. Your new account won’t be able to.',
+    })
+    // App accounts lists it by the site.
+    m.owned = [ownedGrant()]
+    m.records = [record()]
+    expect(await gate()).toMatchObject({ message: expect.stringContaining('off a.example and') })
+  })
+
   it('names a site once that has a grant and an old account', async () => {
     m.owned = [ownedGrant()]
     m.records = [record()]
@@ -380,7 +407,7 @@ describe('checkConnectMoveGate: what cannot be read', () => {
     expect(await gate()).toEqual({
       kind: 'unreadable',
       message:
-        'Couldn’t check the apps this account connected, so the move can’t start yet. Try again.',
+        'Couldn’t check this account’s apps and grants, so the move can’t start yet. Try again.',
       retryable: true,
     })
   })
@@ -407,7 +434,7 @@ describe('checkConnectMoveGate: what cannot be read', () => {
     expect(await gate(client({ failCard: CARD_B, keysError: error }))).toEqual({
       kind: 'unreadable',
       message:
-        'Couldn’t check the apps this account connected, so the move can’t start yet. Try again.',
+        'Couldn’t check this account’s apps and grants, so the move can’t start yet. Try again.',
       retryable: true,
     })
     expect(m.readRow).toHaveBeenCalledTimes(1)
@@ -459,7 +486,7 @@ describe('checkConnectMoveGate for a passkey that now pays on Solana', () => {
     expect(await gate()).toEqual({
       kind: 'blocked',
       message:
-        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to. Switch this passkey back to paying on Algorand in Settings → Account first, then switch the apps off in Settings → App accounts.',
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to. Switch this passkey back to paying on Algorand in Settings → Account first, then do it in Settings → App accounts.',
       action: null,
     })
     expect(m.railAskedFor).toContain('credA')
@@ -471,7 +498,7 @@ describe('checkConnectMoveGate for a passkey that now pays on Solana', () => {
     m.rows.set(CARD_A, 'live')
     expect(await gate(client({ primary: null }), 'auxiliary')).toMatchObject({
       message:
-        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to. Sign back in to this account, switch it back to paying on Algorand in Settings → Account, then switch the apps off in Settings → App accounts.',
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to. Sign back in to this account, switch it back to paying on Algorand in Settings → Account, then do it in Settings → App accounts.',
       action: null,
     })
   })

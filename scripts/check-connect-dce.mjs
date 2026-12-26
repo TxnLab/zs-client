@@ -49,7 +49,11 @@ const FORBIDDEN = [
   'Its key no longer works. Switch it off', // connect/grant-row-copy.ts, a stopped row's line
   'Pick at least one operator', // connect/operator-choice.ts, an empty pick
   'App accounts', // chat/settings/categories.ts, the Settings label
-  'Apps you have set money aside for', // its description
+  'Apps and agents you have set money aside for', // its description
+  'zerosignal/agent-grant/v1', // connect/agent-key.ts, the salt of a secret's key on the user's own grant
+  'connect:name:', // connect/agent-names.ts, the names' AAD
+  'ZS_GRANT_TOKEN', // connect/agent-row-copy.ts, what to save a secret as
+  'None of its secrets work', // connect/agent-row-copy.ts, a stopped grant's line
 ]
 
 // `dek.connect` and `dek.connect.note` (the HKDF infos) are matched only as a

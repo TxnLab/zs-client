@@ -1,6 +1,7 @@
 /**
- * Funding a site's grant when the user approves or tops up: what it will cost,
- * and the order its checks and its on-chain steps run in.
+ * Funding a grant when the user approves a site, tops a grant up or makes one
+ * for an agent of their own: what it will cost, and the order its checks and
+ * its on-chain steps run in.
  *
  * The site can spend from its grant at any time, and its tickets come and go.
  * So what leaves the user's account is worked out from chain at approval time,
@@ -21,7 +22,12 @@ import type { Network } from '../algorand/algod'
 import { AUTOSWAP_LOW_TRIGGER_MICROALGOS, AUTOSWAP_TARGET_MICROALGOS } from '../funding/convert'
 import { checkUsdcOut, maxTargetUsdc } from './allowance'
 import type { AccountSnapshot } from './chain'
-import { type GrantFundingPlan, type SiteGrant, planGrantFunding } from './grant-plan'
+import {
+  type GrantFundingPlan,
+  type GrantSetup,
+  type SiteGrant,
+  planGrantFunding,
+} from './grant-plan'
 import { GroupRejectedError } from './send-group'
 import type { SwapRef, SwapVerdict } from './swap-watch'
 
@@ -30,7 +36,9 @@ export interface FundSnapshot {
   network: Network
   main: AccountSnapshot
   grant: SiteGrant
-  /** The lease the site's groups carry (./grant-key). */
+  /** How the grant is made or kept; absent for a site's. */
+  setup?: GrantSetup
+  /** The lease the group carries: a site's is one for all of its (./grant-key). */
   lease: Uint8Array
   ticketMbr: bigint
   minFee: bigint
@@ -73,6 +81,7 @@ export function deriveFunding(
 ): Funding {
   const plan = planGrantFunding({
     grant: s.grant,
+    ...(s.setup !== undefined && { setup: s.setup }),
     operators,
     ticketMbr: s.ticketMbr,
     minFee: s.minFee,
@@ -302,9 +311,9 @@ export interface FundDeps {
   quoteSwap(algo: bigint): Promise<bigint>
   /**
    * Record the snapshot's grant on this device and seal the note its group
-   * carries. Resolves only once the record is durable.
+   * carries, if it carries one. Resolves only once the record is durable.
    */
-  record(snapshot: FundSnapshot): Promise<{ note: Uint8Array }>
+  record(snapshot: FundSnapshot): Promise<{ note: Uint8Array | null }>
   /**
    * Swap `usdcIn` for ALGO; must fail, before signing, on a quote under
    * `minAlgo`. Calls `onSigned` once the swap is signed and before it is
@@ -322,7 +331,7 @@ export interface FundDeps {
    * Send the group and wait for it to confirm. The note is `record`'s, so a
    * group cannot be sent for a grant this device has not recorded.
    */
-  send(plan: GrantFundingPlan, snapshot: FundSnapshot, note: Uint8Array): Promise<void>
+  send(plan: GrantFundingPlan, snapshot: FundSnapshot, note: Uint8Array | null): Promise<void>
   /** Refund the snapshot's stuck tickets. Never throws: one left can wait for the next. */
   refundStuck(snapshot: FundSnapshot): Promise<void>
   /** Wait this long. Only between reads. */
@@ -476,9 +485,9 @@ async function fund(
   let s = await deps.readSnapshot()
   let f = deriveFunding(s, targetOf(s), operators)
 
-  let sealed: { grantId: string; note: Uint8Array } | null = null
+  let sealed: { grantId: string; note: Uint8Array | null } | null = null
   // Once per grant: only a create that lost its number changes which.
-  const recorded = async (snapshot: FundSnapshot): Promise<Uint8Array> => {
+  const recorded = async (snapshot: FundSnapshot): Promise<Uint8Array | null> => {
     if (sealed?.grantId !== snapshot.grant.id) {
       sealed = { grantId: snapshot.grant.id, note: (await deps.record(snapshot)).note }
     }

@@ -16,8 +16,17 @@ const m = vi.hoisted(() => ({
   records: { cards: [] as unknown[], grants: [] as unknown[] },
   readOwner: vi.fn(),
   listConnected: vi.fn(),
+  listGrantNames: vi.fn(),
+  saveGrantName: vi.fn(),
+  grantNamesChanged: vi.fn(),
   readOverdueTickets: vi.fn(),
 }))
+vi.mock('./agent-names', () => ({
+  listGrantNames: (cred: string, codec: unknown) => m.listGrantNames(cred, codec),
+  saveGrantName: (...args: unknown[]) => m.saveGrantName(...args),
+  grantNamesChanged: () => m.grantNamesChanged(),
+}))
+vi.mock('../algorand/escrow-app-id', () => ({ resolveEscrowAppId: () => 1001n }))
 vi.mock('./grant-owner', () => ({ readOwner: (args: unknown) => m.readOwner(args) }))
 vi.mock('./app-store', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./app-store')>()),
@@ -28,9 +37,12 @@ vi.mock('./grant-tickets', () => ({
   readOverdueTickets: (args: unknown) => m.readOverdueTickets(args),
 }))
 
+import { resetAgentAddressesForTests } from './agent-keys'
+import { MAX_GRANT_KEYS } from './agent-plan'
 import { ConnectStoreError } from './app-store'
 import { AccountChangedError } from './fund'
-import { grantRowOf, loadGrantRows } from './grant-rows'
+import { grantServes } from './grant-read'
+import { agentGrantOf, grantRowOf, loadGrantRows } from './grant-rows'
 
 const rowOf = (over: OwnedGrantOverrides = {}, account = {}, overdue?: OwnedGrantTicket[]) =>
   grantRowOf(
@@ -131,6 +143,14 @@ describe('grantRowOf', () => {
 // The site's key on grant n: the fill says which site and which grant.
 const siteKey = (site: number, grantId: string) =>
   new Uint8Array(32).fill(site * 20 + Number(grantId))
+// The key the user's own agent number i has on grant n.
+const agentKeyOf = (grantId: string, i: number) => {
+  const key = new Uint8Array(32).fill(90)
+  key[0] = Number(grantId)
+  key[1] = i
+  return key
+}
+const agentOf = (id: bigint, i: number) => algosdk.encodeAddress(agentKeyOf(id.toString(), i))
 const SITES: Record<string, number> = {
   'https://a.example': 1,
   'https://b.example': 2,
@@ -145,6 +165,9 @@ const client = {
     keys: ids.map((id) => siteKey(SITES[origin], id)),
     lease: new Uint8Array(32),
   })),
+  connectAgentKeys: vi.fn(async (grantId: string, from: number, count: number) =>
+    Array.from({ length: count }, (_, i) => agentKeyOf(grantId, from + i)),
+  ),
 }
 const grantOf = (origin: string | null, id: bigint, over: OwnedGrantOverrides = {}): OwnedGrant =>
   ownedGrant({
@@ -175,6 +198,9 @@ describe('loadGrantRows', () => {
     }))
     m.listConnected.mockReset().mockImplementation(async () => m.records)
     m.readOverdueTickets.mockReset().mockResolvedValue([])
+    m.listGrantNames.mockReset().mockResolvedValue([])
+    m.saveGrantName.mockReset().mockResolvedValue({})
+    resetAgentAddressesForTests()
     client.status
       .mockReset()
       .mockResolvedValue({ publicKey: algosdk.decodeAddress(MAIN).publicKey })
@@ -292,5 +318,169 @@ describe('loadGrantRows', () => {
       { owner: MAIN, grantId: '5' },
       { owner: MAIN, grantId: '6' },
     ])
+  })
+
+  describe('a grant of the user’s own', () => {
+    const own = (id: bigint, ...keys: number[]) =>
+      ownedGrant({ id, keys: keys.map((i) => grantKey(agentOf(id, i))) })
+    const named = (grantId: string, name: string, over = {}) => ({
+      network: 'mainnet',
+      escrowAppId: '1001',
+      grantId,
+      name,
+      nextKey: 1,
+      ...over,
+    })
+    const agents = async () => (await load()).map((r) => [r.grantId, r.origin, r.agent?.name])
+
+    it('is known by its keys, named by this device, and listed after the sites’', async () => {
+      m.owned = [
+        own(4n, 0),
+        own(5n, 0),
+        grantOf(null, 6n),
+        own(7n, 0, 1),
+        grantOf('https://a.example', 8n),
+      ]
+      m.records.grants = [record('https://a.example')]
+      m.listGrantNames.mockResolvedValue([named('5', 'Nightly CI'), named('7', 'Deploys')])
+      expect(await agents()).toEqual([
+        ['8', 'https://a.example', undefined],
+        ['6', null, undefined],
+        ['7', null, 'Deploys'],
+        ['5', null, 'Nightly CI'],
+        // Made on another device, without sync.
+        ['4', null, ''],
+      ])
+      expect(m.listGrantNames).toHaveBeenCalledWith('cred', 'STORE')
+    })
+
+    // The number may have gone to a grant made with another tool since.
+    it('is not one for having a name here alone, unless it has no key at all', async () => {
+      m.owned = [
+        grantOf(null, 6n),
+        ownedGrant({ id: 7n, keys: [] }),
+        ownedGrant({ id: 8n, keys: [] }),
+      ]
+      m.listGrantNames.mockResolvedValue([named('6', 'Old'), named('7', 'Mine')])
+      expect(await agents()).toEqual([
+        ['6', null, undefined],
+        ['8', null, undefined],
+        ['7', null, 'Mine'],
+      ])
+    })
+
+    // The tab that made it closed, or never learned that it had been made. Left
+    // pending, its name would reach none of the user's other devices.
+    it('has a pending name kept once its grant is there, and no other', async () => {
+      const made = named('5', 'Made', { pending: true })
+      m.owned = [own(5n, 0), grantOf(null, 6n), ownedGrant({ id: 7n, keys: [] }), own(8n, 0)]
+      m.listGrantNames.mockResolvedValue([
+        made,
+        named('6', 'Another tool’s', { pending: true }),
+        named('7', 'No keys', { pending: true }),
+        named('8', 'Known'),
+      ])
+      await load()
+      expect(m.saveGrantName.mock.calls).toEqual([['cred', made, {}, 'STORE']])
+      expect(m.grantNamesChanged).toHaveBeenCalledTimes(1)
+      m.saveGrantName.mockRejectedValue(new ConnectStoreError('blocked'))
+      expect((await agents()).map(([, , name]) => name)).toContain('Made')
+      expect(m.grantNamesChanged).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([{ network: 'testnet' }, { escrowAppId: '1002' }])(
+      'takes no name from %o',
+      async (over) => {
+        m.owned = [own(5n, 0)]
+        m.listGrantNames.mockResolvedValue([named('5', 'Elsewhere', over)])
+        expect(await agents()).toEqual([['5', null, '']])
+      },
+    )
+
+    it('keeps its row, and its switch-off, when the names can’t be read', async () => {
+      m.owned = [own(5n, 0)]
+      m.listGrantNames.mockRejectedValue(new ConnectStoreError('blocked'))
+      expect(await agents()).toEqual([['5', null, '']])
+      m.listGrantNames.mockRejectedValue(new Error('boom'))
+      await expect(load()).rejects.toThrow('boom')
+    })
+  })
+})
+
+describe('agentGrantOf', () => {
+  const MBR = 115_300n
+  const NOW = 1_000_000
+  const at = (i: number, over = {}) => grantKey(agentOf(7n, i), over)
+  const numbers = (...ns: number[]) => new Map(ns.map((i) => [agentOf(7n, i), i]))
+  const agentOfGrant = (
+    over: OwnedGrantOverrides,
+    known: Map<string, number>,
+    record: { name: string; nextKey: number } | null = null,
+  ) => agentGrantOf(ownedGrant(over), known, record, MBR, NOW)
+
+  it('lists its keys in the order they were made, another tool’s last', () => {
+    const other = grantKey(testAddress(60), { totalSpent: 5n })
+    const { keys } = agentOfGrant(
+      { keys: [at(10), other, at(2, { status: 2 }), at(3, { expiresAt: 1_000n })] },
+      numbers(10, 2, 3),
+    )
+    expect(keys.map((k) => [k.index, k.state])).toEqual([
+      [2, 'revoked'],
+      [3, 'expired'],
+      [10, 'works'],
+      [null, 'works'],
+    ])
+    expect(keys[3]).toMatchObject({ agent: testAddress(60), spent: 5n })
+  })
+
+  it('tells one that has spent all it may from one that works', () => {
+    const limited = (totalSpent: bigint, over = {}) =>
+      agentOfGrant({ keys: [at(0, { totalSpent, totalLimit: 5n, ...over })] }, numbers(0)).keys[0]
+        .state
+    expect(limited(4n)).toBe('works')
+    expect(limited(5n)).toBe('spent')
+    expect(limited(5n, { expiresAt: 1_000n })).toBe('expired')
+    expect(limited(5n, { status: 2 })).toBe('revoked')
+    // Stopped is for good, and there is nothing left to stop.
+    expect(limited(5n, { status: 2, expiresAt: 1_000n })).toBe('revoked')
+  })
+
+  // The row's state is judged by the SDK's rule, and a secret said to work
+  // under a grant said to have ended would contradict it.
+  it('says a key and a grant end in the second the contract does', () => {
+    for (const expiresAt of [999n, 1_000n, 1_001n]) {
+      const key = agentOfGrant({ keys: [at(0, { expiresAt })] }, numbers(0)).keys[0]
+      const grant = ownedGrant({ keys: [at(0, { expiresAt })] })
+      expect(key.state === 'works').toBe(grantServes(grant, agentOf(7n, 0), NOW))
+      const whole = ownedGrant({ expiresAt, keys: [at(0)] })
+      expect(agentOfGrant({ expiresAt, keys: [at(0)] }, numbers(0)).expired).toBe(
+        !grantServes(whole, agentOf(7n, 0), NOW),
+      )
+    }
+  })
+
+  it('reads its limits, the requests at once, and what is free of its deposit', () => {
+    const grant = {
+      expiresAt: 9_999n,
+      dailyLimit: 5n,
+      algoBalance: 6n * MBR,
+      openTickets: 2n,
+      keys: [at(0, { maxOpenTickets: 3n })],
+    }
+    expect(agentOfGrant(grant, numbers())).toMatchObject({
+      expiresAt: 9_999n,
+      dailyLimit: 5n,
+      slots: 3n,
+      deposit: 6n * MBR,
+      freeDeposit: 4n * MBR,
+      ticketMbr: MBR,
+    })
+  })
+
+  it('numbers its next secret past every one there was, and stops when it is full', () => {
+    expect(agentOfGrant({ keys: [at(1)] }, numbers(1)).nextKey).toBe(2)
+    expect(agentOfGrant({ keys: [at(1)] }, numbers(1), { name: '', nextKey: 4 }).nextKey).toBe(4)
+    const full = Array.from({ length: MAX_GRANT_KEYS }, (_, i) => at(i))
+    expect(agentOfGrant({ keys: full }, numbers()).nextKey).toBeNull()
   })
 })

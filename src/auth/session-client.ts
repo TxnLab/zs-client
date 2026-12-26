@@ -350,14 +350,32 @@ export class SessionClient {
 
   /**
    * ZeroSignal Connect: the seed of `origin`'s key on `grantId`, and its
-   * public key. The one call that hands a spending key out of the worker, so
-   * its caller runs a fresh UV assertion first.
+   * public key. It hands a spending key out of the worker, so its caller runs a
+   * fresh UV assertion first.
    */
   async connectGrantSeed(
     origin: string,
     grantId: string,
   ): Promise<{ seed: Uint8Array; publicKey: Uint8Array }> {
     const r = await this.call({ type: 'connectGrantSeed', origin, grantId })
+    return { seed: new Uint8Array(r.seed), publicKey: new Uint8Array(r.publicKey) }
+  }
+
+  /**
+   * The public keys numbered `from` to `from + count - 1` of a spending grant
+   * the user made themselves (../connect/agent-key), in order.
+   */
+  async connectAgentKeys(grantId: string, from: number, count: number): Promise<Uint8Array[]> {
+    const r = await this.call({ type: 'connectAgentKeys', grantId, from, count })
+    return r.keys.map((k) => new Uint8Array(k))
+  }
+
+  /** The seed of one of those keys. As connectGrantSeed: after a fresh UV assertion. */
+  async connectAgentSeed(
+    grantId: string,
+    index: number,
+  ): Promise<{ seed: Uint8Array; publicKey: Uint8Array }> {
+    const r = await this.call({ type: 'connectAgentSeed', grantId, index })
     return { seed: new Uint8Array(r.seed), publicKey: new Uint8Array(r.publicKey) }
   }
 

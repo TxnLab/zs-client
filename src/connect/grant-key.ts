@@ -29,25 +29,37 @@ const leaseSalt = () => new TextEncoder().encode('zerosignal/connect-grant-lease
 
 const MAX_UINT64 = 0xffff_ffff_ffff_ffffn
 
-/** What a site's keys are derived for, besides the grant. */
-export interface GrantKeyScope {
+/** Where a grant's number means that grant. */
+export interface GrantScope {
   network: Network
   escrowAppId: bigint
+}
+
+/** What a site's keys are derived for, besides the grant. */
+export interface GrantKeyScope extends GrantScope {
   origin: string
 }
 
 // NUL-separated, as no network name, decimal or origin holds a NUL.
-function info(scope: GrantKeyScope, ...rest: string[]): Uint8Array {
-  const origin = canonicalConnectOrigin(scope.origin)
-  if (origin === null) {
-    throw new ConnectDerivationError(`not a connectable origin: ${scope.origin}`)
-  }
+function info(scope: GrantScope, ...rest: string[]): Uint8Array {
   if (scope.escrowAppId <= 0n || scope.escrowAppId > MAX_UINT64) {
     throw new ConnectDerivationError(`escrow app id out of range: ${scope.escrowAppId}`)
   }
-  return new TextEncoder().encode(
-    [scope.network, scope.escrowAppId.toString(), ...rest, origin].join('\0'),
-  )
+  return new TextEncoder().encode([scope.network, scope.escrowAppId.toString(), ...rest].join('\0'))
+}
+
+function canonical(origin: string): string {
+  const found = canonicalConnectOrigin(origin)
+  if (found === null) throw new ConnectDerivationError(`not a connectable origin: ${origin}`)
+  return found
+}
+
+/** The HKDF info of a key on grant `grantId`, a decimal id from 1: `whose` says which key. */
+export function grantScopeInfo(scope: GrantScope, grantId: string, whose: string): Uint8Array {
+  if (!/^[1-9][0-9]{0,19}$/.test(grantId) || BigInt(grantId) > MAX_UINT64) {
+    throw new ConnectDerivationError(`not a grant id: ${grantId}`)
+  }
+  return info(scope, grantId, whose)
 }
 
 /** The seed of the site's key on grant `grantId`, a decimal id from 1. */
@@ -56,10 +68,8 @@ export function deriveGrantKeySeed(
   scope: GrantKeyScope,
   grantId: string,
 ): Uint8Array {
-  if (!/^[1-9][0-9]{0,19}$/.test(grantId) || BigInt(grantId) > MAX_UINT64) {
-    throw new ConnectDerivationError(`not a grant id: ${grantId}`)
-  }
-  return hkdf(sha256, rootKey, keySalt(), info(scope, grantId), 32)
+  const whose = canonical(scope.origin)
+  return hkdf(sha256, rootKey, keySalt(), grantScopeInfo(scope, grantId, whose), 32)
 }
 
 /**
@@ -70,5 +80,5 @@ export function deriveGrantKeySeed(
  * test a site's address against it, as a plain hash would allow.
  */
 export function deriveGrantLease(rootKey: Uint8Array, scope: GrantKeyScope): Uint8Array {
-  return hkdf(sha256, rootKey, leaseSalt(), info(scope), 32)
+  return hkdf(sha256, rootKey, leaseSalt(), info(scope, canonical(scope.origin)), 32)
 }

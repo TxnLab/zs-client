@@ -1,8 +1,9 @@
-// The apps the user connected, in Settings → App accounts: one row for each
-// spending grant the account owns, with what it can still spend, and what can
-// be done to it. The rows are the chain's; the names are this device's.
+// Settings → App accounts' spending grants: one row for each the account owns,
+// with what it can still spend and what can be done to it. The apps the user
+// connected come first, then the grants they made for agents of their own. The
+// rows are the chain's; the names are this device's.
 
-import { useEffect, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { Button } from '@/components/ui/button'
@@ -11,6 +12,14 @@ import type { Network } from '../../algorand/algod'
 import type { SessionClient } from '../../auth/session-client'
 import { Fieldset } from '../../chat/settings/setting-row'
 import { getRail } from '../../rail/rail'
+import { onGrantNamesMerged } from '../agent-names'
+import { renameGrant } from '../agent-rename'
+import {
+  AGENT_ACTION_LABEL,
+  type AgentAction,
+  type AgentRowView,
+  agentRowView,
+} from '../agent-row-copy'
 import { formatUsdExact } from '../amount'
 import { SWITCHED_OFF } from '../app-row-copy'
 import { ConnectWrongNetworkError } from '../chain'
@@ -31,7 +40,9 @@ import {
   grantRunning,
   grantSettledAt,
   holdGrantResults,
+  NEW_GRANT,
   startGrantOff,
+  startLimitsChange,
   startOperatorsChange,
   startRelease,
   startTopUp,
@@ -40,9 +51,18 @@ import {
 } from '../grant-runs'
 import { connectOriginAllowed, connectOriginPolicy } from '../origin-policy'
 import { getRevokeState, revokeRunning, subscribeRevoke } from '../revoke-store'
-import { ACCOUNT_CHANGED_COPY, TOP_UP_LABEL, WRONG_NETWORK_COPY } from '../top-up-copy'
+import {
+  ACCOUNT_CHANGED_COPY,
+  TOP_UP_LABEL,
+  WRONG_NETWORK_COPY,
+  type Subject,
+} from '../top-up-copy'
+import { LimitsDialog } from './limits-dialog'
+import { NewGrantDialog, type NewGrantSession } from './new-grant-dialog'
 import { OperatorsDialog } from './operators-dialog'
+import { RenameDialog } from './rename-dialog'
 import { RevokeDialog } from './revoke-dialog'
+import { SecretsDialog } from './secrets-dialog'
 import { hostOf } from './shell'
 import { TopUpDialog } from './top-up-dialog'
 import { useRowDialog } from './use-row-dialog'
@@ -56,14 +76,19 @@ const isFinal = (err: unknown) =>
 function readFailure(err: unknown): string {
   if (err instanceof AccountChangedError) return ACCOUNT_CHANGED_COPY
   if (err instanceof ConnectWrongNetworkError) return WRONG_NETWORK_COPY
-  return 'Couldn’t read your apps.'
+  return 'Couldn’t read your apps and grants.'
 }
 
-const labelOf = (row: Pick<GrantRow, 'grantId' | 'origin'>) =>
+const labelOf = (row: Pick<GrantRow, 'grantId' | 'origin' | 'agent'>) =>
   grantTitle(row, hostOf(row.origin ?? ''))
 
 /** A row's grant and the session, as its button was pressed. */
-type OpenedRow = TopUpFundArgs & { label: string }
+type OpenedRow = Omit<TopUpFundArgs, 'credentialId' | 'client'> & {
+  credentialId: string
+  client: SessionClient
+  label: string
+  subject: Subject
+}
 
 export interface GrantListProps {
   client: SessionClient
@@ -99,12 +124,30 @@ export function GrantList({ client, sign, mainAddress, credentialId, network }: 
   // Read again at or past the floor the run raised, so a row shows what the
   // run did and never the state before it.
   const onSettled = () => void queryClient.invalidateQueries({ queryKey: ['connect-grants'] })
+  // A name that sync brought in shows without the list being opened again.
+  useEffect(
+    () =>
+      onGrantNamesMerged(
+        () => void queryClient.invalidateQueries({ queryKey: ['connect-grants'] }),
+      ),
+    [queryClient],
+  )
 
   const ids = rows?.map((row) => row.grantId)
   const idOf = (opened: OpenedRow) => opened.grantId
   const switchingOff = useRowDialog<OpenedRow>(network, mainAddress, ids, idOf)
   const toppingUp = useRowDialog<OpenedRow>(network, mainAddress, ids, idOf)
   const picking = useRowDialog<OpenedRow>(network, mainAddress, ids, idOf)
+  const inSecrets = useRowDialog<OpenedRow>(network, mainAddress, ids, idOf)
+  const limiting = useRowDialog<OpenedRow>(network, mainAddress, ids, idOf)
+  const renaming = useRowDialog<OpenedRow>(network, mainAddress, ids, idOf)
+  // The session New grant was pressed with. Another tab can switch it, which
+  // closes the dialog rather than make the grant from another account.
+  const [making, setMaking] = useState<NewGrantSession | null>(null)
+  const makingHere = making !== null && making.mainAddress === mainAddress
+  useEffect(() => {
+    if (making !== null && !makingHere) setMaking(null)
+  }, [making, makingHere])
   const opened = (row: GrantRow): OpenedRow => ({
     network,
     mainAddress,
@@ -112,9 +155,22 @@ export function GrantList({ client, sign, mainAddress, credentialId, network }: 
     client,
     sign,
     grantId: row.grantId,
-    origin: row.origin ?? '',
+    origin: row.origin,
     label: labelOf(row),
+    subject: row.agent ? 'grant' : 'app',
   })
+  const agentAt = (dialog: { index: number }) =>
+    (dialog.index >= 0 ? rows?.[dialog.index]?.agent : undefined) ?? null
+  const onAction = (row: GrantRow, action: AgentAction) => {
+    const dialog = {
+      secrets: inSecrets,
+      'top-up': toppingUp,
+      limits: limiting,
+      operators: picking,
+      rename: renaming,
+    }[action]
+    dialog.setOpened(opened(row))
+  }
   const switchOff = (args: OpenedRow) => startGrantOff({ ...args, name: args.label, onSettled })
   const onControl = (row: GrantRow, control: GrantControl) => {
     // Only a switch-off asks first: it can't be undone. The others move the
@@ -128,46 +184,129 @@ export function GrantList({ client, sign, mainAddress, credentialId, network }: 
   const offRow = switchingOff.index >= 0 ? rows?.[switchingOff.index] : undefined
   const pickRow = picking.index >= 0 ? rows?.[picking.index] : undefined
 
-  let body: ReactNode
-  if (rows === undefined) {
-    body = list.isError ? null : <p className={NOTE}>Reading your apps…</p>
-  } else if (rows.length === 0) {
-    body = (
+  const busy = running || list.isFetching
+  // A row read before its run settled still offers what the grant offered then:
+  // nothing is offered until it has been read again.
+  const isStale = (row: GrantRow) => list.dataUpdatedAt < grantSettledAt(runs, row.grantId)
+  const apps = rows?.filter((row) => !row.agent)
+  const own = rows?.filter((row) => row.agent)
+  // Said here only while its dialog isn't there to.
+  const newGrant = makingHere ? null : grantProgress(runs, NEW_GRANT)
+
+  const reading = (what: string) =>
+    list.isError ? null : <p className={NOTE}>Reading your {what}…</p>
+  const listOf = (testId: string, items: ReactNode[]) => (
+    <div
+      data-testid={testId}
+      className="flex flex-col divide-y divide-border rounded-2xl border border-border"
+    >
+      {items}
+    </div>
+  )
+
+  let appsBody: ReactNode
+  if (apps === undefined) appsBody = reading('apps')
+  else if (apps.length === 0) {
+    appsBody = (
       <p className={NOTE} data-testid="app-accounts-empty">
         No apps are connected. An app asks when you connect it to ZeroSignal.
       </p>
     )
   } else {
-    body = (
-      <div
-        data-testid="app-grants-list"
-        className="flex flex-col divide-y divide-border rounded-2xl border border-border"
-      >
-        {rows.map((row) => (
+    appsBody = listOf(
+      'app-grants-list',
+      apps.map((row) => {
+        const view = grantRowView(
+          row,
+          grantProgress(runs, row.grantId),
+          row.origin !== null && connectOriginAllowed(row.origin, policy, network),
+        )
+        return (
           <GrantRowItem
             key={row.grantId}
             row={row}
-            view={grantRowView(
-              row,
-              grantProgress(runs, row.grantId),
-              row.origin !== null && connectOriginAllowed(row.origin, policy, network),
-            )}
-            // A row read before its run settled still offers what the grant
-            // offered then: nothing is offered until it has been read again.
-            stale={list.dataUpdatedAt < grantSettledAt(runs, row.grantId)}
-            busy={running || list.isFetching}
-            onControl={(control) => onControl(row, control)}
-            onTopUp={() => toppingUp.setOpened(opened(row))}
-            onOperators={() => picking.setOpened(opened(row))}
+            view={view}
+            stale={isStale(row)}
+            busy={busy}
+            buttons={[
+              ...(view.topUp
+                ? [{ text: TOP_UP_LABEL, onClick: () => toppingUp.setOpened(opened(row)) }]
+                : []),
+              ...(view.operators
+                ? [{ text: OPERATORS_LABEL, onClick: () => picking.setOpened(opened(row)) }]
+                : []),
+              ...view.controls.map((c) => ({
+                text: GRANT_CONTROL_LABEL[c],
+                onClick: () => onControl(row, c),
+              })),
+            ]}
           />
-        ))}
-      </div>
+        )
+      }),
+    )
+  }
+
+  let ownBody: ReactNode
+  if (own === undefined) ownBody = reading('grants')
+  else if (own.length === 0) {
+    ownBody = (
+      <p className={NOTE} data-testid="own-grants-empty">
+        None yet. Make one to give a CI job, a server or another agent money of its own to spend.
+      </p>
+    )
+  } else {
+    ownBody = listOf(
+      'own-grants-list',
+      own.map((row) => {
+        const view = agentRowView(row, row.agent!, grantProgress(runs, row.grantId))
+        return (
+          <GrantRowItem
+            key={row.grantId}
+            row={row}
+            view={view}
+            stale={isStale(row)}
+            busy={busy}
+            buttons={[
+              ...view.actions.map((a) => ({
+                text: AGENT_ACTION_LABEL[a],
+                onClick: () => onAction(row, a),
+              })),
+              ...view.controls.map((c) => ({
+                text: GRANT_CONTROL_LABEL[c],
+                onClick: () => onControl(row, c),
+              })),
+            ]}
+          />
+        )
+      }),
     )
   }
 
   return (
-    <Fieldset title="Apps">
-      {body}
+    <>
+      <Fieldset title="Apps">{appsBody}</Fieldset>
+      <Fieldset title="Your own grants">
+        {ownBody}
+        {newGrant?.kind === 'working' || newGrant?.kind === 'finished' ? (
+          <p role="status" className={NOTE}>
+            {newGrant.kind === 'working' ? `New grant: ${newGrant.label}` : newGrant.message}
+          </p>
+        ) : null}
+        {newGrant?.kind === 'failed' ? (
+          <p role="alert" className="text-[12.5px] leading-[1.55] text-foreground">
+            {newGrant.message}
+          </p>
+        ) : null}
+        <Button
+          variant="outline"
+          size="sm"
+          className="self-start"
+          disabled={rows === undefined || running}
+          onClick={() => setMaking({ mainAddress, credentialId, client, sign })}
+        >
+          New grant
+        </Button>
+      </Fieldset>
       {runs.closed.map((line) => (
         <p key={line} role="status" className={NOTE}>
           {line}
@@ -183,6 +322,51 @@ export function GrantList({ client, sign, mainAddress, credentialId, network }: 
           )}
         </div>
       ) : null}
+      <NewGrantDialog
+        open={makingHere}
+        onOpenChange={(open) => {
+          if (!open) setMaking(null)
+        }}
+        session={making}
+        progress={grantProgress(runs, NEW_GRANT)}
+        busy={running}
+        onSettled={onSettled}
+      />
+      <SecretsDialog
+        open={inSecrets.index >= 0}
+        onOpenChange={(open) => {
+          if (!open) inSecrets.setOpened(null)
+        }}
+        title={inSecrets.opened?.label ?? ''}
+        session={inSecrets.opened && { ...inSecrets.opened, onSettled }}
+        agent={agentAt(inSecrets)}
+        progress={grantProgress(runs, inSecrets.opened?.grantId ?? '')}
+        busy={busy}
+      />
+      <LimitsDialog
+        open={limiting.index >= 0}
+        onOpenChange={(open) => {
+          if (!open) limiting.setOpened(null)
+        }}
+        title={limiting.opened?.label ?? ''}
+        agent={agentAt(limiting)}
+        onConfirm={(limits) => {
+          if (limiting.opened) startLimitsChange({ ...limiting.opened, ...limits, onSettled })
+          limiting.setOpened(null)
+        }}
+      />
+      <RenameDialog
+        open={renaming.index >= 0}
+        onOpenChange={(open) => {
+          if (!open) renaming.setOpened(null)
+        }}
+        title={renaming.opened?.label ?? ''}
+        name={agentAt(renaming)?.name ?? ''}
+        onSave={async (name) => {
+          if (renaming.opened) await renameGrant(renaming.opened, name)
+          onSettled()
+        }}
+      />
       <RevokeDialog
         open={offRow !== undefined}
         onOpenChange={(open) => {
@@ -222,7 +406,7 @@ export function GrantList({ client, sign, mainAddress, credentialId, network }: 
           picking.setOpened(null)
         }}
       />
-    </Fieldset>
+    </>
   )
 }
 
@@ -231,40 +415,17 @@ function GrantRowItem({
   view,
   stale,
   busy,
-  onControl,
-  onTopUp,
-  onOperators,
+  buttons,
 }: {
   row: GrantRow
-  view: GrantRowView
+  view: Pick<GrantRowView | AgentRowView, 'side' | 'details' | 'failure' | 'working'>
   /** The row was read before this grant's last run settled. */
   stale: boolean
   /** A run for this account is under way, or the rows are being read again. */
   busy: boolean
-  onControl: (control: GrantControl) => void
-  onTopUp: () => void
-  onOperators: () => void
+  buttons: { text: string; onClick: () => void }[]
 }) {
   const label = labelOf(row)
-  // Every row's button says the same; its accessible name says whose it is.
-  const button = (text: string, onClick: () => void) => (
-    <Button
-      key={text}
-      variant="outline"
-      size="sm"
-      className={CONTROL}
-      disabled={busy}
-      aria-label={`${text} ${label}`}
-      onClick={onClick}
-    >
-      {text}
-    </Button>
-  )
-  const buttons = [
-    ...(view.topUp ? [button(TOP_UP_LABEL, onTopUp)] : []),
-    ...(view.operators ? [button(OPERATORS_LABEL, onOperators)] : []),
-    ...view.controls.map((c) => button(GRANT_CONTROL_LABEL[c], () => onControl(c))),
-  ]
   return (
     <div
       data-testid={`app-grant-row-${row.grantId}`}
@@ -286,7 +447,22 @@ function GrantRowItem({
           {view.working}
         </p>
       ) : !stale && buttons.length > 0 ? (
-        <div className="mt-1 flex flex-wrap items-center gap-2">{buttons}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          {buttons.map(({ text, onClick }) => (
+            <Button
+              key={text}
+              variant="outline"
+              size="sm"
+              className={CONTROL}
+              disabled={busy}
+              // Every row's button says the same; its accessible name says whose it is.
+              aria-label={`${text} ${label}`}
+              onClick={onClick}
+            >
+              {text}
+            </Button>
+          ))}
+        </div>
       ) : null}
       {view.failure ? (
         <p role="alert" className="text-[12.5px] leading-[1.55] text-foreground">

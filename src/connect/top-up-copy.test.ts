@@ -30,7 +30,7 @@ import {
   LOCK_UNSUPPORTED_COPY,
   NOT_AN_AMOUNT,
   pinRefusalCopy,
-  READ_FAILED_COPY,
+  readFailedCopy,
   TOP_UP_SWAP_ASIDE,
   topUpAlgoRow,
   topUpHeld,
@@ -254,7 +254,7 @@ describe('sentences shared with the popup and with the switch-off', () => {
     expect(STORE_FAILED_COPY).toBe(failureCopy(new ConnectStoreError('x'), 'checking'))
     expect(SWAP_FAILED_COPY).toBe(failureCopy(new SwapFailedError(new Error('x')), 'confirming'))
     expect(QUOTE_FAILED_COPY).toBe(POPUP_QUOTE_FAILED)
-    expect(failureCopy(new Error('x'), 'checking')).toBe(`${READ_FAILED_COPY} Try again.`)
+    expect(failureCopy(new Error('x'), 'checking')).toBe(`${readFailedCopy('app')} Try again.`)
   })
 
   it('matches Settings’ switch-off', () => {
@@ -294,7 +294,7 @@ describe('the dialog', () => {
   })
 
   it('says a read failed, and that the account changed', () => {
-    expect(READ_FAILED_COPY).toBe('Could not read what this app already has.')
+    expect(readFailedCopy('app')).toBe('Could not read what this app already has.')
     expect(ACCOUNT_CHANGED_COPY).toBe(
       'Your ZeroSignal account changed in another tab. Close Settings and open it again.',
     )

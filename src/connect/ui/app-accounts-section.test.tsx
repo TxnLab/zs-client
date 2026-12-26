@@ -40,7 +40,7 @@ describe('AppAccountsSection', () => {
     render(<AppAccountsSection />)
     expect(
       screen.getByText(
-        'This passkey pays on Solana. Apps can only connect to an account that pays on Algorand.',
+        'This passkey pays on Solana. Apps and grants need an account that pays on Algorand.',
       ),
     ).toBeTruthy()
     expect(grantList).not.toHaveBeenCalled()
@@ -49,7 +49,7 @@ describe('AppAccountsSection', () => {
 
   it('lists the grants, then the old accounts, for the same account and network', () => {
     const { container } = render(<AppAccountsSection />)
-    expect(container.textContent).toMatch(/An app can spend its own amount and nothing else/)
+    expect(container.textContent).toMatch(/Each can spend its own amount and nothing else/)
     expect(container.textContent).toMatch(/grantsold accounts$/)
     const props = {
       client: session.client,

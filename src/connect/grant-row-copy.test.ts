@@ -1,7 +1,9 @@
 import type { OwnedGrantTicket } from '@txnlab/zerosignal'
 import { describe, expect, it } from 'vitest'
 
+import type { GrantChangeOutcome } from './grant-owner'
 import {
+  changeResult,
   closedLine,
   GRANT_CONTROL_LABEL,
   grantOffResult,
@@ -9,7 +11,7 @@ import {
   grantSwitchOffCopy,
   grantTitle,
   operatorsLine,
-  operatorsResult,
+  OPERATORS_CHANGED,
   OPERATORS_LABEL,
   releaseResult,
 } from './grant-row-copy'
@@ -378,20 +380,45 @@ describe('what a settled run says', () => {
   })
 
   it('a change of operators', () => {
-    expect(operatorsResult({ kind: 'changed' })).toEqual({
+    const result = (outcome: GrantChangeOutcome) => changeResult(outcome, OPERATORS_CHANGED)
+    expect(result({ kind: 'changed' })).toEqual({
       kind: 'finished',
       message: 'Operators changed.',
     })
-    expect(operatorsResult({ kind: 'nothing-to-do' })).toEqual({ kind: 'finished', message: null })
-    expect(operatorsResult({ kind: 'refused', reason: 'needs-algo', shortfall: 1_001n })).toEqual(
-      NEEDS_ALGO,
-    )
-    expect(operatorsResult({ kind: 'refused', reason: 'account-changed' })).toEqual(CHANGED)
-    expect(operatorsResult({ kind: 'refused', reason: 'switched-off' })).toEqual({
+    expect(result({ kind: 'nothing-to-do' })).toEqual({ kind: 'finished', message: null })
+    expect(result({ kind: 'refused', reason: 'needs-algo', shortfall: 1_001n })).toEqual(NEEDS_ALGO)
+    expect(result({ kind: 'refused', reason: 'account-changed' })).toEqual(CHANGED)
+    expect(result({ kind: 'refused', reason: 'switched-off' })).toEqual({
       kind: 'failed',
       message: 'This app has been switched off, so nothing was changed.',
       retryable: false,
     })
+    expect(result({ kind: 'refused', reason: 'costs-more' })).toEqual({
+      kind: 'failed',
+      message:
+        'The cost changed before this was sent, so nothing was changed. Check it and try again.',
+      retryable: true,
+    })
+    expect(result({ kind: 'refused', reason: 'no-secret' })).toEqual({
+      kind: 'failed',
+      message:
+        'None of this grant’s secrets work any more, so nothing was changed. Make one in Secrets, then try again.',
+      retryable: true,
+    })
+  })
+
+  it('call a grant of the user’s own a grant', () => {
+    expect(changeResult({ kind: 'refused', reason: 'switched-off' }, 'x', 'grant')).toMatchObject({
+      message: 'This grant has been switched off, so nothing was changed.',
+    })
+    expect(
+      grantOffResult({ kind: 'refused', reason: 'main-usdc-not-opted-in' }, 'grant'),
+    ).toMatchObject({
+      message: 'Your account can’t hold USDC, so this grant’s USDC can’t come back to it.',
+    })
+    expect(releaseResult(1, 'grant').message).toBe(
+      '1 request freed up. The grant has the unspent money back.',
+    )
   })
 
   it('freed-up requests', () => {

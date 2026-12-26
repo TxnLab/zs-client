@@ -68,7 +68,11 @@ describe('check-connect-dce', () => {
     'Its key no longer works. Switch it off',
     'Pick at least one operator',
     'App accounts',
-    'Apps you have set money aside for',
+    'Apps and agents you have set money aside for',
+    'zerosignal/agent-grant/v1',
+    'connect:name:',
+    'ZS_GRANT_TOKEN',
+    'None of its secrets work',
   ])('fails on the marker %s, naming it and the file', (marker) => {
     const r = run(bundle(`f("${marker}")`))
     expect(r.status).toBe(1)

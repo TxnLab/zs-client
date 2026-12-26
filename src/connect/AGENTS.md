@@ -54,7 +54,10 @@ names.
   - **a new grant's group names the number the contract gives out next.** If
     another account takes it first the whole group is refused, so nothing is
     half made, and `runFunding` reads again and retries a few times. It retries
-    only a group refused outright, and only when the number has moved;
+    only a group refused outright, and only when the number has moved. The
+    number's read names no round, so one a grant of the account already has is
+    read again (`readNextGrantId`): recorded under it, the new grant would
+    replace that one's name on this device;
   - **the operator list sent is never empty**: the contract reads an empty one
     as any operator. `grant-plan.ts` throws, and the pickers keep their button
     off;
@@ -159,7 +162,7 @@ names.
     would be made again, and one just switched off reads as live. It lasts five
     minutes: a node is behind by a round or two, and a floor no node reaches
     must not block every read for good;
-  - **an account move is held back while an app is connected**
+  - **an account move is held back while the account owns a grant**
     (`src/connect/move-gate.ts`, reached only by a literal-flag dynamic
     import): a move mints a new root key, and only the old account can switch a
     grant off, or an old account below. Checked at Settings → Account → "Move
@@ -198,6 +201,57 @@ names.
     `window.opener`. That test reads only this repo's `vercel.json`: served
     from zerosignal.ai, `/connect` also takes `zs-website`'s headers,
     and that repo's `vercel-config.test.ts` holds the same rule there.
+- **A user's own grants** — made with New grant in Settings → App accounts, for
+  a CI job or any agent of theirs, behind the same flag. Such a grant is an
+  ordinary spending grant with no site: its row has `agent`
+  (`src/connect/grant-rows.ts`) and `origin: null`, and it goes through the same
+  funding path, lock, sends and switch-off as a site's. What differs:
+  - **the secret can be shown again, so it is derived and never stored**
+    (`src/connect/agent-key.ts`): from the network, escrow app, grant id and a
+    number, under a salt of its own, so no site's key can be one. Changing the
+    derivation loses every secret the user has saved. A run hands the token to
+    its caller's `onSecret` and keeps it out of module state
+    (`src/connect/grant-runs.ts`), and a dialog holds it only while it shows it.
+    Every token is behind a passkey prompt, which comes before anything is
+    sent: a grant whose secret can't be shown is money moved for nothing;
+  - **a key's number is never used twice.** The contract lets a deleted key be
+    added again at the same address, and a revoked secret would then work again.
+    The next number is one past the highest on the grant, and past what the
+    device's name row remembers, whichever is more (`src/connect/agent-keys.ts`).
+    So stopping a secret revokes its key and does not delete it, and a revoked
+    one is deleted only in the group that adds a later one
+    (`src/connect/agent-plan.ts`), which leaves a higher number on chain. The
+    number is written down as used before the group is signed;
+  - **which grants are the user's own is read from their keys**, never from the
+    device's rows: a name whose grant holds none of the user's keys is not shown,
+    save on a grant with no keys at all;
+  - **a name never goes on chain** (`src/connect/agent-names.ts`): these grants
+    have no funding note. Names are sealed rows beside the connected apps', and
+    reach the user's other devices only through chat sync
+    (`src/connect/agent-names-sync.ts`), as one file per device that the mirror
+    carries beside the chats (`src/persistence/mirror/companion.ts`). Two copies
+    merge the same way on every device: the later name, the higher number. Only
+    giving a name moves its date, or a device that doesn't have the name yet
+    would blank it everywhere by making a secret. A name missing from a device's
+    file is never taken for deleted, and no chat pass waits for the names;
+  - **limits are lowered in one group, and the deposit they free comes out in a
+    second** (`startLimitsChange`): an agent can have a group that takes deposit
+    out refused, by opening a request just before it, and a lower daily limit
+    must not wait on that. What open requests hold stays, so the requests at
+    once are read off the keys as well as the deposit (`grantSlots`), and Limits
+    offers the rest once they end. The keys hold the number, so with every secret
+    stopped it can't be set, and the next secret gets the lowest one a stopped
+    secret had. The dialog sends only what was changed, and the run pays in no
+    more than it showed;
+  - **a create of unknown fate is not offered again from its dialog**: a second
+    could make a second grant. Its name is kept, for the list to show it by.
+    After any failure that proves nothing was made, the name is forgotten, or it
+    would show on whichever grant gets that number next. Until a grant is known
+    to be made its name is `pending` and stays on this device: once sent, it
+    could not be forgotten, since every other device would send it back. It gives
+    way to a name another device sends for that grant, and to nothing less;
+  - **a grant gets at most 12 keys here** (`MAX_GRANT_KEYS`), so that a change
+    to its requests at once, which updates every key, stays one group.
 - `VITE_ZS_CONNECT_ORIGINS` — which app origins may connect: a comma-separated
   list of exact origins (`https://app.example.com`), or `*` for any, which is
   what Production sets. Unset refuses every origin, so a preview needs it set

@@ -251,6 +251,21 @@ describe('fundChainDeps.readSnapshot', () => {
     expect(nextGrantId).toHaveBeenCalledWith({ algod, appId: 3628061142n })
   })
 
+  // Recorded under a grant the account has, the site would replace the one that
+  // grant was made for in this device's list.
+  it('takes no number one of the account’s grants already has', async () => {
+    vi.useFakeTimers()
+    const others = { keys: [grantKey(testAddress(9))] }
+    // One after the other: each is past the one before it by exactly one.
+    owns(siteGrant(11n, others), siteGrant(12n, others))
+    const pending = deps().readSnapshot()
+    await vi.advanceTimersByTimeAsync(0)
+    nextGrantId.mockResolvedValueOnce('13')
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect((await pending).grant).toMatchObject({ id: '13', held: null })
+    expect(nextGrantId).toHaveBeenCalledTimes(2)
+  })
+
   // Its box names would all read as free, and the group fail for a reason no
   // one could make out.
   it('refuses to make one on an escrow that has no grants yet', async () => {
@@ -528,7 +543,7 @@ describe('fundChainDeps.record', () => {
     ])
     const { note: codec } = await connectCodecs(client, MAIN)
     const whose = { escrowAppId: 3628061142n, owner: MAIN }
-    expect(await openGrantNote(note, whose, codec)).toEqual({ origin: ORIGIN, grantId: '12' })
+    expect(await openGrantNote(note!, whose, codec)).toEqual({ origin: ORIGIN, grantId: '12' })
   })
 
   it('derives nothing and writes nothing without a session credential', async () => {

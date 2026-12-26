@@ -1,6 +1,6 @@
 /**
  * The chain side of what Settings does to a grant the user owns: the one read
- * a switch-off or a change of operators plans from, and the sends.
+ * a switch-off or a change to the grant plans from, and the sends.
  */
 import { type GrantCall, grantCalls } from '@txnlab/zerosignal'
 import algosdk from 'algosdk'
@@ -8,6 +8,7 @@ import algosdk from 'algosdk'
 import type { Network } from '../algorand/algod'
 import { resolveTicketMbr, resolveUsdcAssetId } from '../algorand/escrow'
 import { resolveEscrowAppId } from '../algorand/escrow-app-id'
+import type { GrantChange } from './agent-plan'
 import { type CardSnapshot, checkedMinFee, readAccount, readCheckedParams } from './chain'
 import { type GrantOffDeps, type GrantOffSnapshot, grantCallsShortfall } from './grant-off'
 import { paysOperators, withOperators } from './grant-plan'
@@ -107,19 +108,24 @@ export function grantOffDeps(args: GrantOwnerArgs): Omit<GrantOffDeps, 'onStage'
   }
 }
 
-export type OperatorsOutcome =
+export type GrantChangeOutcome =
   | { kind: 'changed' }
-  /** The grant already paid exactly those. */
+  /** The grant was already so. */
   | { kind: 'nothing-to-do' }
   | { kind: 'refused'; reason: 'needs-algo'; shortfall: bigint }
-  | { kind: 'refused'; reason: 'switched-off' | 'account-changed' }
+  | { kind: 'refused'; reason: 'switched-off' | 'account-changed' | 'costs-more' | 'no-secret' }
 
-/** Has the grant pay `operators`, and leaves its other terms as they are. */
-export async function changeOperators(
+/**
+ * Sends the group `plan` makes for the grant as the chain shows it now. Only
+ * for a grant that is on: a switched-off one takes no change. `maxDeposit` is
+ * the µALGO the user was shown going in, for a plan whose deposit can grow.
+ */
+export async function changeGrant(
   args: GrantOwnerArgs,
-  operators: readonly bigint[],
+  plan: (grant: OwnedGrant, ticketMbr: bigint) => GrantChange | Promise<GrantChange>,
   onSend: (stage: SendStage) => void,
-): Promise<OperatorsOutcome> {
+  maxDeposit?: bigint,
+): Promise<GrantChangeOutcome> {
   let s: GrantOffSnapshot
   try {
     s = await readSnapshot(args, 0n)
@@ -129,10 +135,32 @@ export async function changeOperators(
   }
   const { grant } = s
   if (grant === null || !isActive(grant)) return { kind: 'refused', reason: 'switched-off' }
-  if (paysOperators(grant, operators)) return { kind: 'nothing-to-do' }
-  const calls = [grantCalls.update(grant.grantId, withOperators(grant, operators))]
-  const shortfall = grantCallsShortfall(s, calls)
+  const { calls, deposit, refused } = await plan(grant, s.ticketMbr)
+  if (refused !== undefined) return { kind: 'refused', reason: refused }
+  if (calls.length === 0) return { kind: 'nothing-to-do' }
+  if (maxDeposit !== undefined && deposit > maxDeposit) {
+    return { kind: 'refused', reason: 'costs-more' }
+  }
+  const shortfall = grantCallsShortfall(s, calls, deposit)
   if (shortfall > 0n) return { kind: 'refused', reason: 'needs-algo', shortfall }
   await send(args, calls, s, onSend)
   return { kind: 'changed' }
+}
+
+/** Has the grant pay `operators`, and leaves its other terms as they are. */
+export function changeOperators(
+  args: GrantOwnerArgs,
+  operators: readonly bigint[],
+  onSend: (stage: SendStage) => void,
+): Promise<GrantChangeOutcome> {
+  return changeGrant(
+    args,
+    (grant) => ({
+      calls: paysOperators(grant, operators)
+        ? []
+        : [grantCalls.update(grant.grantId, withOperators(grant, operators))],
+      deposit: 0n,
+    }),
+    onSend,
+  )
 }

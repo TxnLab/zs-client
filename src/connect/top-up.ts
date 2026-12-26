@@ -44,8 +44,8 @@ export type TopUpOutcome =
   | { kind: 'refused'; reason: TopUpRefusal; converted: boolean }
 
 export interface RunTopUpArgs {
-  /** The row's origin, canonical as the device's list keeps it. */
-  origin: string
+  /** The row's origin, canonical as the device's list keeps it; null for a grant of the user's own. */
+  origin: string | null
   /** The row's network, which the origin list is judged for. */
   network: Network
   rail: Rail
@@ -78,7 +78,7 @@ export async function runTopUp(args: RunTopUpArgs): Promise<TopUpOutcome> {
   if (args.addUsdc <= 0n) throw new RangeError('a top-up adds a positive amount')
   // Every check before the lock and before any read: a refused top-up must
   // not even hold off another tab's autoswap.
-  if (!connectOriginAllowed(args.origin, args.policy, args.network)) {
+  if (args.origin !== null && !connectOriginAllowed(args.origin, args.policy, args.network)) {
     return { kind: 'refused', reason: 'origin-not-allowed', converted: false }
   }
   if (args.rail !== 'algorand') {

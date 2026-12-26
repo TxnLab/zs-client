@@ -107,12 +107,13 @@ export function grantOffStep(s: GrantOffSnapshot, revokeFirst = false): GrantOff
   }
 }
 
-/** µALGO the account is short of for `calls`' fee; 0n when it can pay. */
+/** µALGO the account is short of for `calls`' fee and `deposit`; 0n when it can pay. */
 export function grantCallsShortfall(
   s: Pick<GrantOffSnapshot, 'main' | 'minFee'>,
   calls: readonly GrantCall[],
+  deposit = 0n,
 ): bigint {
-  const needed = s.main.minBalance + grantCallsFee(calls, s.minFee)
+  const needed = s.main.minBalance + deposit + grantCallsFee(calls, s.minFee)
   return s.main.balance < needed ? needed - s.main.balance : 0n
 }
 

@@ -1,7 +1,8 @@
 /**
  * The chain and router calls behind an approval or a top-up (./fund): one read
  * of everything a fund is planned from, the device's record of the grant, the
- * setup swap and the watch on it, and the send.
+ * setup swap and the watch on it, and the send. The user's own grants run on
+ * the same calls, with their own way to find and record one (./agent-fund).
  */
 import { AlgodEscrowChain, NoGrantsError, nextGrantId } from '@txnlab/zerosignal'
 import algosdk from 'algosdk'
@@ -29,8 +30,8 @@ import {
   type FundSnapshot,
 } from './fund'
 import { sealGrantNote } from './fund-note'
-import type { GrantFundingPlan, SiteGrant } from './grant-plan'
-import { grantServes, isActive, readOwnedGrantsAtFloor } from './grant-read'
+import type { GrantFundingPlan, GrantSetup, SiteGrant } from './grant-plan'
+import { type OwnedGrant, grantServes, isActive, readOwnedGrantsAtFloor } from './grant-read'
 import { sendGrantCalls } from './grant-send'
 import { endTickets, readOverdueTickets } from './grant-tickets'
 import { readAtOrAfter, readRevokeFloor } from './revoke-floor'
@@ -73,8 +74,29 @@ const READ_TIMEOUT_MS = 15_000
 
 const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
 
-/** The number the contract gives the next grant, from a contract that has grants. */
-async function readNextGrantId(owner: string): Promise<string> {
+/**
+ * The number the contract gives the next grant, from a contract that has
+ * grants. `owned` is the owner's grants, read at the account's floor. The read
+ * of the number names no round, so a node that is behind shows only in giving
+ * one that `owned` already has: a grant made under it would be refused, but
+ * only after its record had replaced that grant's on this device. Numbers go
+ * up as rounds do, so it is waited for the same way.
+ */
+export async function readNextGrantId(
+  owner: string,
+  owned: readonly Pick<OwnedGrant, 'id'>[],
+): Promise<string> {
+  const past = owned.reduce((next, g) => (g.id >= next ? g.id + 1n : next), 1n)
+  return readAtOrAfter(
+    () => askNextGrantId(owner),
+    (id) => [BigInt(id)],
+    past,
+    pause,
+    { isFinal: () => true },
+  )
+}
+
+async function askNextGrantId(owner: string): Promise<string> {
   const algod = getAlgodClient()
   const appId = resolveEscrowAppId()
   const escrow = new AlgodEscrowChain({
@@ -91,6 +113,17 @@ async function readNextGrantId(owner: string): Promise<string> {
   )
   if (!config.hasGrants) throw new NoGrantsError()
   return id
+}
+
+/** Whose grant a run funds: what differs between a site's and one of the user's own. */
+export interface FundTarget {
+  pin?: FundPin
+  /** How the grant is made or kept; absent for a site's. */
+  setup?: GrantSetup
+  /** The grant to fund, or the one to make, and the lease its group carries. */
+  readGrant(network: Network): Promise<{ grant: SiteGrant; lease: Uint8Array }>
+  /** FundDeps.record, for a snapshot already held to the pin. */
+  record(snapshot: FundSnapshot): Promise<{ note: Uint8Array | null }>
 }
 
 export function fundChainDeps(args: FundChainArgs): Omit<FundDeps, 'onStage'> {
@@ -132,9 +165,41 @@ export function fundChainDeps(args: FundChainArgs): Omit<FundDeps, 'onStage'> {
       return { grant: { id: active[at].grantId, agent: agents[at], held: active[at] }, lease }
     }
     if (pin !== undefined) throw new PinnedGrantError('switched-off')
-    const id = await readNextGrantId(mainAddress)
+    const id = await readNextGrantId(mainAddress, grants)
     return { grant: { id, agent: (await siteKeys([id])).agents[0], held: null }, lease }
   }
+
+  async function record(snapshot: FundSnapshot): Promise<{ note: Uint8Array }> {
+    if (args.credentialId === null) {
+      throw new ConnectStoreError('no session credential to keep the app list under')
+    }
+    const escrowAppId = resolveEscrowAppId()
+    const codecs = await connectCodecs(client, mainAddress)
+    // Sealed first: an origin no note can carry must leave no row behind for
+    // a grant that will never be made.
+    const note = await sealGrantNote(
+      { origin, grantId: snapshot.grant.id },
+      { escrowAppId, owner: mainAddress },
+      codecs.note,
+    )
+    await saveConnectGrant(
+      args.credentialId,
+      { network: snapshot.network, origin, escrowAppId, grantId: snapshot.grant.id },
+      codecs.store,
+    )
+    return { note }
+  }
+
+  return fundDepsFor({ ...(pin !== undefined && { pin }), readGrant: readSiteGrant, record }, args)
+}
+
+/** The deps for `target`'s grant, paid for by the user's account. */
+export function fundDepsFor(
+  target: FundTarget,
+  args: Pick<FundChainArgs, 'mainAddress' | 'sign'>,
+): Omit<FundDeps, 'onStage'> {
+  const { pin } = target
+  const { mainAddress } = args
 
   async function readSnapshot(): Promise<FundSnapshot> {
     const network = resolveAlgodConfig().network
@@ -146,7 +211,7 @@ export function fundChainDeps(args: FundChainArgs): Omit<FundDeps, 'onStage'> {
     const minFee = checkedMinFee(await readCheckedParams(network))
     const ids = { usdcAssetId: await resolveUsdcAssetId(), escrowAppId: resolveEscrowAppId() }
     const [{ grant, lease }, main, ticketMbr] = await Promise.all([
-      readSiteGrant(network),
+      target.readGrant(network),
       readAtOrAfter(
         () => readAccount(mainAddress, ids),
         (account) => [account.round],
@@ -169,6 +234,7 @@ export function fundChainDeps(args: FundChainArgs): Omit<FundDeps, 'onStage'> {
       network,
       main,
       grant,
+      ...(target.setup !== undefined && { setup: target.setup }),
       lease,
       ticketMbr,
       minFee,
@@ -187,32 +253,15 @@ export function fundChainDeps(args: FundChainArgs): Omit<FundDeps, 'onStage'> {
     }
   }
 
-  async function record(snapshot: FundSnapshot): Promise<{ note: Uint8Array }> {
+  async function record(snapshot: FundSnapshot): Promise<{ note: Uint8Array | null }> {
     assertPinned(snapshot)
-    if (args.credentialId === null) {
-      throw new ConnectStoreError('no session credential to keep the app list under')
-    }
-    const escrowAppId = resolveEscrowAppId()
-    const codecs = await connectCodecs(client, mainAddress)
-    // Sealed first: an origin no note can carry must leave no row behind for
-    // a grant that will never be made.
-    const note = await sealGrantNote(
-      { origin, grantId: snapshot.grant.id },
-      { escrowAppId, owner: mainAddress },
-      codecs.note,
-    )
-    await saveConnectGrant(
-      args.credentialId,
-      { network: snapshot.network, origin, escrowAppId, grantId: snapshot.grant.id },
-      codecs.store,
-    )
-    return { note }
+    return target.record(snapshot)
   }
 
   async function send(
     plan: GrantFundingPlan,
     snapshot: FundSnapshot,
-    note: Uint8Array,
+    note: Uint8Array | null,
   ): Promise<void> {
     assertPinned(snapshot)
     await sendGrantCalls(plan.calls, {
@@ -220,7 +269,7 @@ export function fundChainDeps(args: FundChainArgs): Omit<FundDeps, 'onStage'> {
       owner: mainAddress,
       sign: args.sign,
       minFee: snapshot.minFee,
-      note,
+      ...(note !== null && { note }),
       lease: snapshot.lease,
     })
   }

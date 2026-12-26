@@ -19,10 +19,15 @@ import {
   dropMirror,
   exportBucketConnection,
   installMirror,
+  journalDelete,
   mirrorIsConnected,
+  noteCompanionDirty,
+  noteDirty,
   reconnectFolder,
+  setMirrorCompanion,
   syncNow,
 } from './engine'
+import type { CompanionFiles } from './companion'
 import { getMirrorStatus, resetMirrorStatus } from './status'
 import { createFakeFs } from './test-helpers'
 
@@ -982,6 +987,287 @@ describe('mirror/engine — connecting a bucket', () => {
     // show up here, as a paused mirror.
     expect(getMirrorStatus().phase).toBe('active')
     expect(getMirrorStatus().pausedReason).toBeUndefined()
+  })
+})
+
+describe('mirror/engine — what it carries beside the chats', () => {
+  const stops: (() => void)[] = []
+  const register = (
+    sync: (files: CompanionFiles) => Promise<void>,
+    changed = async () => false,
+  ) => {
+    const stop = setMirrorCompanion({ dir: 'extra', sync, changed })
+    stops.push(stop)
+    return stop
+  }
+  afterEach(() => {
+    for (const stop of stops.splice(0)) stop()
+    vi.restoreAllMocks()
+  })
+  async function connected() {
+    installFakeLocks()
+    const fs = createFakeFs('ZeroSignal')
+    installSupportedEnvironment(fs.root)
+    await installAndSettle()
+    await connectFolder()
+    expect(getMirrorStatus().phase).toBe('active')
+    return fs
+  }
+
+  it('syncs it with the first pass, whichever was there first', async () => {
+    const sync = vi.fn(async (files: CompanionFiles) => files.writeOwn('mine'))
+    register(sync)
+    const fs = await connected()
+    expect(sync).toHaveBeenCalledTimes(1)
+    const carried = () => fs.paths().filter((p) => p.endsWith('/extra/data.age'))
+    await vi.waitFor(() => expect(carried()).toHaveLength(1))
+    // It is no chat, and must not be counted as one.
+    expect(getMirrorStatus().mirrored).toEqual({ conversations: 0, messages: 0 })
+
+    const late = vi.fn(async () => {})
+    register(late)
+    await vi.waitFor(() => expect(late).toHaveBeenCalledTimes(1), { timeout: 3_000 })
+  })
+
+  it('syncs it after a change to it, and not after a chat’s', async () => {
+    const sync = vi.fn(async () => {})
+    register(sync)
+    const fs = await connected()
+    expect(sync).toHaveBeenCalledTimes(1)
+    await putConversationRecord({
+      id: 'conv-1',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+      dirty: false,
+      encrypted: 'ct',
+    })
+    noteDirty('conv', 'conv-1')
+    await vi.waitFor(
+      () => expect(fs.paths().some((p) => p.endsWith('/conversations/conv-1.age'))).toBe(true),
+      { timeout: 3_000 },
+    )
+    expect(sync).toHaveBeenCalledTimes(1)
+    noteCompanionDirty()
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2), { timeout: 3_000 })
+  })
+
+  // The chats have synced: a failure here must not say they haven't.
+  it('keeps the chats’ sync up when it fails, and tries again', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const sync = vi.fn(async () => {
+      throw new Error('/somewhere/secret-path')
+    })
+    register(sync)
+    await connected()
+    expect(getMirrorStatus().pausedReason).toBeUndefined()
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('secret-path')
+    // The push after a chat turn, which has nothing else to do for it.
+    noteDirty('conv', 'conv-1')
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2), { timeout: 3_000 })
+  })
+
+  // Another device's names are only found by looking.
+  it('syncs it whenever the user asks, with nothing here to send', async () => {
+    const sync = vi.fn(async () => {})
+    register(sync)
+    await connected()
+    await syncNow()
+    expect(sync).toHaveBeenCalledTimes(2)
+  })
+
+  it('syncs it again for a change made while it ran', async () => {
+    const sync = vi.fn(async () => {
+      if (sync.mock.calls.length === 1) noteCompanionDirty()
+    })
+    register(sync)
+    await connected()
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2), { timeout: 3_000 })
+  })
+
+  it('leaves a deletion that is waiting to be carried as it is', async () => {
+    register(async () => {})
+    const fs = await connected()
+    const there = () => fs.paths().some((p) => p.endsWith('/conversations/conv-3.age'))
+    await putConversationRecord({
+      id: 'conv-3',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+      dirty: false,
+      encrypted: 'ct',
+    })
+    noteDirty('conv', 'conv-3')
+    await vi.waitFor(() => expect(there()).toBe(true), { timeout: 3_000 })
+    await journalDelete('conv', 'conv-3')
+    noteCompanionDirty()
+    await vi.waitFor(() => expect(there()).toBe(false), { timeout: 3_000 })
+  })
+
+  it('runs one at a time, whenever the one before it ends', async () => {
+    let endFirst = () => {}
+    register(() => new Promise<void>((resolve) => (endFirst = resolve)))
+    await connected()
+    const second = vi.fn(() => new Promise<void>(() => {}))
+    register(second)
+    await vi.waitFor(() => expect(second).toHaveBeenCalledTimes(1), { timeout: 3_000 })
+    endFirst()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await syncNow()
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  // It asks the session worker, which can fail to answer.
+  it('goes on syncing the chats while it hangs, and carries another in its place', async () => {
+    const hung = vi.fn(() => new Promise<void>(() => {}))
+    register(hung)
+    const fs = await connected()
+    expect(getMirrorStatus().phase).toBe('active')
+    await putConversationRecord({
+      id: 'conv-2',
+      createdAt: '2026-08-01T00:00:00.000Z',
+      updatedAt: '2026-08-01T00:00:00.000Z',
+      dirty: false,
+      encrypted: 'ct',
+    })
+    noteDirty('conv', 'conv-2')
+    await vi.waitFor(
+      () => expect(fs.paths().some((p) => p.endsWith('/conversations/conv-2.age'))).toBe(true),
+      { timeout: 3_000 },
+    )
+    await syncNow()
+    expect(hung).toHaveBeenCalledTimes(1)
+    const next = vi.fn(async () => {})
+    register(next)
+    await vi.waitFor(() => expect(next).toHaveBeenCalled(), { timeout: 3_000 })
+  })
+
+  // A stalled drive or bucket, which the user then leaves for another.
+  it('is carried to another folder while its sync to the last one hangs', async () => {
+    const sync = vi.fn(async (files: CompanionFiles) => {
+      if (sync.mock.calls.length === 1) await new Promise<void>(() => {})
+      await files.writeOwn('mine')
+    })
+    register(sync)
+    await connected()
+    await disconnectMirror()
+    const two = createFakeFs('Two')
+    installSupportedEnvironment(two.root)
+    await connectFolder()
+    await vi.waitFor(() =>
+      expect(two.paths().some((p) => p.endsWith('/extra/data.age'))).toBe(true),
+    )
+  })
+
+  // The one under way can have read the other devices' files already.
+  it('looks again after a sync the user asked for while one was under way', async () => {
+    let endFirst = () => {}
+    const sync = vi.fn(async () => {
+      if (sync.mock.calls.length === 1) await new Promise<void>((resolve) => (endFirst = resolve))
+    })
+    register(sync)
+    await connected()
+    await syncNow()
+    expect(sync).toHaveBeenCalledTimes(1)
+    endFirst()
+    noteDirty('conv', 'conv-1')
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2), { timeout: 3_000 })
+  })
+
+  it('says nothing of one that a disconnect cut short', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let write = () => {}
+    register(async (files) => {
+      await new Promise<void>((resolve) => (write = resolve))
+      await files.writeOwn('late')
+    })
+    await connected()
+    await disconnectMirror()
+    write()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('companion'), expect.anything())
+  })
+
+  it.each<[string, (stop: () => void) => unknown]>([
+    ['the folder is disconnected', () => disconnectMirror()],
+    ['the session it was for has ended', (stop) => stop()],
+    ['the mirror is gone', () => dropMirror()],
+  ])('writes nothing once %s while it runs', async (_what, end) => {
+    let write = () => {}
+    const stop = register(async (files) => {
+      await new Promise<void>((resolve) => (write = resolve))
+      await files.writeOwn('late')
+    })
+    const fs = await connected()
+    await end(stop)
+    write()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(fs.paths().some((p) => p.endsWith('/extra/data.age'))).toBe(false)
+  })
+
+  // Saved in a tab that doesn't hold the folder, it is no change to this one.
+  it('asks on a timer tick whether another tab saved something for it', async () => {
+    const ticks: (() => void)[] = []
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void) => {
+      ticks.push(tick)
+      return 0
+    }) as never)
+    const sync = vi.fn(async () => {})
+    const changed = vi.fn(async () => false)
+    register(sync, changed)
+    await connected()
+    expect(sync).toHaveBeenCalledTimes(1)
+    const tick = async (asked: number) => {
+      ticks.at(-1)!()
+      await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(asked))
+    }
+    await tick(1)
+    expect(sync).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(getMirrorStatus().phase).toBe('active'))
+    changed.mockResolvedValue(true)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    await tick(2)
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2))
+  })
+
+  it('keeps the retry another folder is owed when a tick from before it resumes', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const ticks: (() => void)[] = []
+    vi.spyOn(globalThis, 'setInterval').mockImplementation(((tick: () => void) => {
+      ticks.push(tick)
+      return 0
+    }) as never)
+    let answer = (_changed: boolean) => {}
+    const changed = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)))
+    const sync = vi.fn(async () => {})
+    register(sync, changed)
+    await connected()
+    // Past the push that registering it asked for, which would sync it anyway.
+    await new Promise((resolve) => setTimeout(resolve, 900))
+    ticks.at(-1)!()
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledTimes(1))
+    await disconnectMirror()
+    installSupportedEnvironment(createFakeFs('Two').root)
+    sync.mockClear()
+    sync.mockRejectedValueOnce(new Error('not ready'))
+    await connectFolder()
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(1))
+    answer(true)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(sync).toHaveBeenCalledTimes(1)
+    noteDirty('conv', 'conv-1')
+    await vi.waitFor(() => expect(sync).toHaveBeenCalledTimes(2), { timeout: 3_000 })
+  })
+
+  it('leaves it out once it is stopped, and stops only the one it was given', async () => {
+    const [first, second] = [vi.fn(async () => {}), vi.fn(async () => {})]
+    const stopFirst = register(first)
+    const stopSecond = register(second)
+    stopFirst()
+    await connected()
+    expect(first).not.toHaveBeenCalled()
+    expect(second).toHaveBeenCalledTimes(1)
+    stopSecond()
+    await syncNow()
+    expect(second).toHaveBeenCalledTimes(1)
   })
 })
 

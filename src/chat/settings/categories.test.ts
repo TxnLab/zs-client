@@ -41,7 +41,7 @@ describe('the App accounts category', () => {
     expect(ids.indexOf('apps')).toBe(ids.indexOf('account') + 1)
     expect(findCategory('apps')).toMatchObject({
       label: 'App accounts',
-      description: 'Apps you have set money aside for',
+      description: 'Apps and agents you have set money aside for',
     })
   })
 

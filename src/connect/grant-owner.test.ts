@@ -1,4 +1,4 @@
-import { grantCalls, type OwnedGrantTicket } from '@txnlab/zerosignal'
+import { grantCalls, grantCallsFee, type OwnedGrantTicket } from '@txnlab/zerosignal'
 import algosdk from 'algosdk'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -56,7 +56,13 @@ vi.mock('../algorand/escrow', () => ({
 }))
 
 import { ConnectChainReadError } from './chain'
-import { changeOperators, grantOffDeps, readOwner, releaseTickets } from './grant-owner'
+import {
+  changeGrant,
+  changeOperators,
+  grantOffDeps,
+  readOwner,
+  releaseTickets,
+} from './grant-owner'
 import { RevokeReadRefusedError } from './revoke'
 import { ReadBehindError, raiseRevokeFloor, resetRevokeFloorForTests } from './revoke-floor'
 
@@ -281,5 +287,47 @@ describe('changeOperators', () => {
     await expect(change([4n])).rejects.toThrow('offline')
     sendGrantCalls.mockRejectedValueOnce(new Error('refused'))
     await expect(change([4n])).rejects.toThrow('refused')
+  })
+})
+
+describe('changeGrant', () => {
+  // What a change pays into the escrow leaves the account too, beside its fee.
+  it('counts the deposit a plan asks for against what the account can spare', async () => {
+    const calls = [grantCalls.fund('7', { deposit: 230_600n })]
+    const fee = grantCallsFee(calls, 1_000n)
+    const plan = vi.fn(async (_grant: unknown, _mbr: bigint) => ({ calls, deposit: 230_600n }))
+    const spare = 471_000n + 230_600n + fee
+    readAccount.mockResolvedValue({ ...account, balance: spare - 1n })
+    expect(await changeGrant(args, plan, () => {})).toEqual({
+      kind: 'refused',
+      reason: 'needs-algo',
+      shortfall: 1n,
+    })
+    expect(sendGrantCalls).not.toHaveBeenCalled()
+    readAccount.mockResolvedValue({ ...account, balance: spare })
+    expect(await changeGrant(args, plan, () => {})).toEqual({ kind: 'changed' })
+    expect(sendGrantCalls).toHaveBeenCalledTimes(1)
+    expect(plan).toHaveBeenCalledWith(ownedGrant(), 115_300n)
+  })
+
+  it('pays in no more than the user was shown', async () => {
+    const calls = [grantCalls.fund('7', { deposit: 230_600n })]
+    const plan = () => ({ calls, deposit: 230_600n })
+    expect(await changeGrant(args, plan, () => {}, 230_599n)).toEqual({
+      kind: 'refused',
+      reason: 'costs-more',
+    })
+    expect(sendGrantCalls).not.toHaveBeenCalled()
+    expect(await changeGrant(args, plan, () => {}, 230_600n)).toEqual({ kind: 'changed' })
+  })
+
+  it('sends nothing for a plan that can’t be made, and says why', async () => {
+    const calls = [grantCalls.fund('7', { deposit: 1n })]
+    const plan = () => ({ calls, deposit: 1n, refused: 'no-secret' as const })
+    expect(await changeGrant(args, plan, () => {})).toEqual({
+      kind: 'refused',
+      reason: 'no-secret',
+    })
+    expect(sendGrantCalls).not.toHaveBeenCalled()
   })
 })

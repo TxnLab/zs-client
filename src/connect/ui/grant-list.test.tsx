@@ -210,14 +210,17 @@ describe('GrantList', () => {
     onlineManager.setOnline(false)
     loadGrantRows.mockRejectedValue(new Error('offline'))
     show()
-    await screen.findByText('Couldn’t read your apps.', undefined, { timeout: 4000 })
+    const failed = 'Couldn’t read your apps and grants.'
+    await screen.findByText(failed, undefined, { timeout: 4000 })
+    expect(button('New grant').disabled).toBe(true)
+    expect(screen.queryByTestId('own-grants-empty')).toBeNull()
     expect(loadGrantRows).toHaveBeenCalledTimes(3)
     expect(screen.queryByTestId('app-accounts-empty')).toBeNull()
     expect(screen.queryByText('Reading your apps…')).toBeNull()
     loadGrantRows.mockResolvedValue([A()])
     await press('Try again')
     expect((await rowEl(7)).textContent).toContain('$0.25')
-    expect(screen.queryByText('Couldn’t read your apps.')).toBeNull()
+    expect(screen.queryByText(failed)).toBeNull()
   })
 
   it.each([
@@ -380,12 +383,16 @@ describe('GrantList switching off', () => {
     loadGrantRows.mockResolvedValue([A()])
     const view = show(client)
     await rowEl(7)
-    const disabled = () =>
-      screen.getAllByRole('button').map((b) => (b as HTMLButtonElement).disabled)
+    const disabled = () => {
+      const row = within(screen.getByTestId('app-grant-row-7'))
+      return row.getAllByRole('button').map((b) => (b as HTMLButtonElement).disabled)
+    }
     expect(disabled()).toEqual([true, true, true])
+    expect(button('New grant').disabled).toBe(true)
     m.revokeRunning = false
     view.rerender(tree(client))
     await waitFor(() => expect(disabled()).toEqual([false, false, false]))
+    expect(button('New grant').disabled).toBe(false)
     loadGrantRows.mockReturnValue(new Promise(() => {}))
     await readAgain(client)
     expect(disabled()).toEqual([true, true, true])

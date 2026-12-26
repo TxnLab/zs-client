@@ -1,6 +1,7 @@
 /**
  * The runs Settings → App accounts starts on a spending grant: a top-up, a
- * switch-off, a change of operators, and ending requests no node answered.
+ * switch-off, a change of operators, and ending requests no node answered. For
+ * one of the user's own also making it, its limits and its secrets.
  *
  * Module state, as ./revoke-store keeps the old accounts' switch-off:
  * Settings can be closed and opened again while a run is under way, and a
@@ -13,15 +14,45 @@
  */
 import type { Rail } from '../rail/rail'
 import { requestBalanceRefresh } from '../state/balance-refresh'
+import { type AgentCreateArgs, agentCreateDeps, agentTopUpDeps, runAgentCreate } from './agent-fund'
+import { type AgentKeysClient, type AgentSeedClient, agentToken } from './agent-keys'
+import { grantNamesChanged } from './agent-names'
+import {
+  type LimitsChange,
+  grantSlots,
+  planLimits,
+  planRevokeKey,
+  planSpareDeposit,
+} from './agent-plan'
+import {
+  DEPOSIT_KEPT,
+  LIMITS_CHANGED,
+  NOT_VERIFIED,
+  SECRET_MADE,
+  SECRET_STOPPED,
+  SECRET_UNSHOWN,
+  VERIFYING_LABEL,
+  createFailure,
+  createRefusal,
+  madeLine,
+} from './agent-row-copy'
+import { type AddAgentKeyArgs, addAgentKey, type MadeKey, type SecretLimits } from './agent-secret'
 import { STAGE_LABEL } from './app-row-copy'
 import type { FundCeiling, FundDeps, FundStage } from './fund'
 import { fundChainDeps, type FundChainArgs } from './fund-chain'
 import { runGrantOff } from './grant-off'
-import { changeOperators, grantOffDeps, releaseTickets, type GrantOwnerArgs } from './grant-owner'
 import {
+  changeGrant,
+  changeOperators,
+  grantOffDeps,
+  releaseTickets,
+  type GrantOwnerArgs,
+} from './grant-owner'
+import {
+  changeResult,
   closedLine,
   grantOffResult,
-  operatorsResult,
+  OPERATORS_CHANGED,
   releaseResult,
   type RunResult,
 } from './grant-row-copy'
@@ -35,9 +66,20 @@ import {
   undecidedRun,
   UNDECIDED_REREAD_MS,
 } from './revoke-store'
-import { GroupExpiredError, GroupNotSentError, GroupRejectedError } from './send-group'
+import {
+  GroupExpiredError,
+  GroupNotSentError,
+  GroupRejectedError,
+  type SendStage,
+} from './send-group'
 import { convertedBeforeThrow, runTopUp } from './top-up'
-import { topUpDone, topUpFailureCopy, topUpRefusalCopy, TOP_UP_STAGE_LABEL } from './top-up-copy'
+import {
+  type Subject,
+  topUpDone,
+  topUpFailureCopy,
+  topUpRefusalCopy,
+  TOP_UP_STAGE_LABEL,
+} from './top-up-copy'
 
 export type GrantProgress =
   | { kind: 'idle' }
@@ -121,6 +163,8 @@ export function resetGrantRunsForTests(): void {
 }
 
 interface RunArgs extends GrantOwnerArgs {
+  /** What the run's sentences call the grant: a connected app's unless said. */
+  subject?: Subject
   /** After the run settles, whatever it did: the section reads its rows again. */
   onSettled?(): void
 }
@@ -138,7 +182,10 @@ interface Settled {
  * under way for the same user account, so a double click, a remount or
  * another button cannot start a second. `work` must not throw.
  */
-function start(args: RunArgs, work: (show: (label: string) => void) => Promise<Settled>): void {
+function start(
+  args: Pick<RunArgs, 'mainAddress' | 'grantId' | 'onSettled'>,
+  work: (show: (label: string) => void) => Promise<Settled>,
+): void {
   const { mainAddress, grantId } = args
   if (grantRunning(state, mainAddress) || revokeRunning(getRevokeState(), mainAddress)) return
   const show = (label: string) =>
@@ -186,7 +233,7 @@ export function startGrantOff(args: RunArgs & { name: string }): void {
         }),
       )
       return {
-        result: grantOffResult(outcome),
+        result: grantOffResult(outcome, args.subject),
         ...(outcome.kind === 'done' && { closed: closedLine(args.name, outcome.returned) }),
       }
     } catch (err) {
@@ -195,17 +242,187 @@ export function startGrantOff(args: RunArgs & { name: string }): void {
   })
 }
 
+const sendLabel = (stage: SendStage) =>
+  TOP_UP_STAGE_LABEL[stage === 'sending' ? 'funding' : 'confirming']
+
 export function startOperatorsChange(args: RunArgs & { operators: readonly bigint[] }): void {
   start(args, async (show) => {
     try {
       const outcome = await withConnectLock(args.mainAddress, () =>
-        changeOperators(args, args.operators, (stage) =>
-          show(TOP_UP_STAGE_LABEL[stage === 'sending' ? 'funding' : 'confirming']),
-        ),
+        changeOperators(args, args.operators, (stage) => show(sendLabel(stage))),
       )
-      return { result: operatorsResult(outcome) }
+      return { result: changeResult(outcome, OPERATORS_CHANGED, args.subject) }
     } catch (err) {
       return failed(err)
+    }
+  })
+}
+
+export interface StartLimitsArgs extends RunArgs {
+  change: LimitsChange
+  /** The dialog showed deposit coming back. */
+  takeSpare: boolean
+  /** µALGO the dialog showed going into the deposit. */
+  maxDeposit: bigint
+}
+
+/**
+ * Changes the limits, then takes out what deposit they leave spare. Two groups,
+ * since an agent can have the second refused by opening a request just before
+ * it, and must not be able to hold off a lower limit that way. With the
+ * requests at once not changed, what is spare is judged by the number the chain
+ * then has: another device can have raised it since the dialog opened.
+ */
+export function startLimitsChange(args: StartLimitsArgs): void {
+  const { slots } = args.change
+  start(args, async (show) => {
+    const onSend = (stage: SendStage) => show(sendLabel(stage))
+    try {
+      return await withConnectLock(args.mainAddress, async (): Promise<Settled> => {
+        const limits = await changeGrant(
+          args,
+          (grant, mbr) => planLimits(grant, args.change, mbr),
+          onSend,
+          args.maxDeposit,
+        )
+        const said = { result: changeResult(limits, LIMITS_CHANGED, 'grant') }
+        if (limits.kind === 'refused' || !args.takeSpare) return said
+        try {
+          const spare = await changeGrant(
+            args,
+            (grant, mbr) => planSpareDeposit(grant, slots ?? grantSlots(grant, mbr), mbr),
+            onSend,
+          )
+          if (limits.kind === 'nothing-to-do') {
+            return { result: changeResult(spare, LIMITS_CHANGED, 'grant') }
+          }
+          return spare.kind === 'refused' ? { result: DEPOSIT_KEPT } : said
+        } catch (err) {
+          if (limits.kind === 'nothing-to-do') throw err
+          return { result: DEPOSIT_KEPT, rereadLater: undecidedRun(err) }
+        }
+      })
+    } catch (err) {
+      return failed(err)
+    }
+  })
+}
+
+/** Stops one secret of the grant's; `agent` is its key's address. */
+export function startSecretStop(args: RunArgs & { agent: string }): void {
+  start(args, async (show) => {
+    try {
+      const outcome = await withConnectLock(args.mainAddress, () =>
+        changeGrant(
+          args,
+          (grant) => planRevokeKey(grant, args.agent),
+          (stage) => show(sendLabel(stage)),
+        ),
+      )
+      return { result: changeResult(outcome, SECRET_STOPPED, 'grant') }
+    } catch (err) {
+      return failed(err)
+    }
+  })
+}
+
+/** For a run that ends with a secret on screen. */
+interface SecretArgs {
+  client: AgentSeedClient
+  /**
+   * A fresh passkey check. The run starts with it, so one press is one prompt,
+   * and no path to a secret can leave it out.
+   */
+  verify(): Promise<void>
+  /** Handed the secret once its key is on the grant. Nothing else is, and no state here keeps it. */
+  onSecret(made: { grantId: string; token: string }): void
+}
+
+/** Whether the secret could be derived and handed over. */
+async function handOver(args: SecretArgs, made: MadeKey): Promise<boolean> {
+  try {
+    const token = await agentToken(args.client, made.grantId, made.index, made.agent)
+    args.onSecret({ grantId: made.grantId, token })
+    return true
+  } catch {
+    // The key is on the grant either way, and Secrets can show it.
+    return false
+  }
+}
+
+export interface StartSecretAddArgs extends AddAgentKeyArgs, SecretArgs {
+  client: AddAgentKeyArgs['client'] & AgentSeedClient
+  limits: SecretLimits
+  onSettled?(): void
+}
+
+export function startSecretAdd(args: StartSecretAddArgs): void {
+  start(args, async (show) => {
+    show(VERIFYING_LABEL)
+    try {
+      await args.verify()
+    } catch {
+      return { result: NOT_VERIFIED }
+    }
+    show(STAGE_LABEL.checking)
+    try {
+      const { outcome, made } = await withConnectLock(args.mainAddress, () =>
+        addAgentKey(args, args.limits, (stage) => show(sendLabel(stage))),
+      )
+      if (made === null) return { result: changeResult(outcome, SECRET_MADE, 'grant') }
+      grantNamesChanged()
+      const shown = await handOver(args, made)
+      return { result: { kind: 'finished', message: shown ? SECRET_MADE : SECRET_UNSHOWN } }
+    } catch (err) {
+      return failed(err)
+    }
+  })
+}
+
+/** Where the run that makes a grant shows: it has no number until it lands. */
+export const NEW_GRANT = 'new'
+
+export interface StartAgentCreateArgs extends AgentCreateArgs, SecretArgs {
+  client: AgentCreateArgs['client'] & AgentSeedClient
+  usdc: bigint
+  operators: readonly bigint[]
+  /** What the dialog showed this would cost. */
+  ceiling: FundCeiling
+  onSettled?(): void
+}
+
+export function startAgentCreate(args: StartAgentCreateArgs): void {
+  start({ ...args, grantId: NEW_GRANT }, async (show) => {
+    show(VERIFYING_LABEL)
+    try {
+      await args.verify()
+    } catch {
+      return { result: NOT_VERIFIED }
+    }
+    // Cast, not inferred: both are assigned in a callback, which narrowing
+    // cannot see.
+    let stage = 'checking' as FundStage
+    let swapStarted = false as boolean
+    const enter = (next: FundStage) => {
+      stage = next
+      if (next === 'swapping') swapStarted = true
+      show(TOP_UP_STAGE_LABEL[next])
+    }
+    enter('checking')
+    try {
+      const outcome = await withConnectLock(args.mainAddress, () =>
+        runAgentCreate(args.usdc, args.operators, args.ceiling, agentCreateDeps(args), enter),
+      )
+      if (outcome.kind === 'refused') return { result: createRefusal(outcome.reason, swapStarted) }
+      grantNamesChanged()
+      const { id, agent } = outcome.snapshot.grant
+      const shown = await handOver(args, { grantId: id, index: 0, agent })
+      return { result: { kind: 'finished', message: shown ? madeLine(args.name) : SECRET_UNSHOWN } }
+    } catch (err) {
+      return {
+        result: createFailure(err, stage, { converted: convertedBeforeThrow(swapStarted, err) }),
+        rereadLater: sendUndecided(stage, err),
+      }
     }
   })
 }
@@ -217,7 +434,7 @@ export function startRelease(args: RunArgs): void {
         show('Freeing up…')
         return releaseTickets(args)
       })
-      return { result: releaseResult(ended) }
+      return { result: releaseResult(ended, args.subject) }
     } catch (err) {
       return failed(err)
     }
@@ -225,10 +442,10 @@ export function startRelease(args: RunArgs): void {
 }
 
 export interface TopUpFundArgs extends Omit<GrantOwnerArgs, 'client'> {
-  /** The row's site. */
-  origin: string
+  /** The row's site; null for a grant of the user's own. */
+  origin: string | null
   credentialId: string | null
-  client: FundChainArgs['client']
+  client: FundChainArgs['client'] & AgentKeysClient
 }
 
 /**
@@ -236,8 +453,10 @@ export interface TopUpFundArgs extends Omit<GrantOwnerArgs, 'client'> {
  * offer through them as well, so what it prices is what the run will check.
  */
 export function topUpFundDeps(args: TopUpFundArgs): Omit<FundDeps, 'onStage'> {
+  const { origin } = args
+  if (origin === null) return agentTopUpDeps(args)
   return fundChainDeps({
-    origin: args.origin,
+    origin,
     mainAddress: args.mainAddress,
     credentialId: args.credentialId,
     client: args.client,
@@ -273,6 +492,7 @@ function sendUndecided(stage: FundStage, err: unknown): boolean {
 }
 
 export function startTopUp(args: StartTopUpArgs): void {
+  const subject: Subject = args.origin === null ? 'grant' : 'app'
   start(args, async (show) => {
     // Cast, not inferred: both are assigned in a callback, which narrowing
     // cannot see.
@@ -301,14 +521,17 @@ export function startTopUp(args: StartTopUpArgs): void {
             ? { kind: 'finished', message: topUpDone(outcome.usdc) }
             : {
                 kind: 'failed',
-                ...topUpRefusalCopy(outcome.reason, { converted: outcome.converted }),
+                ...topUpRefusalCopy(outcome.reason, { converted: outcome.converted, subject }),
               },
       }
     } catch (err) {
       return {
         result: {
           kind: 'failed',
-          ...topUpFailureCopy(err, stage, { converted: convertedBeforeThrow(swapStarted, err) }),
+          ...topUpFailureCopy(err, stage, {
+            converted: convertedBeforeThrow(swapStarted, err),
+            subject,
+          }),
         },
         rereadLater: sendUndecided(stage, err),
       }

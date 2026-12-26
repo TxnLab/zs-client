@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { formatAlgo } from '../../funding/balances'
 import { formatAlgoCeil, formatUsdCeil, formatUsdExact } from '../amount'
 import type { FundingPrice } from '../fund'
+import type { Subject } from '../top-up-copy'
 import { costSummary, keptAfterSwap } from './cost-summary'
 
 // The cost card shared by the approval popup and Settings: the most that can
@@ -12,6 +13,8 @@ import { costSummary, keptAfterSwap } from './cost-summary'
 
 /** The sentences that differ between callers. */
 export interface CostCardCopy {
+  /** Who spends the USDC; an app when absent. */
+  subject?: Subject
   /**
    * The ALGO row, when any leaves the account. A function of the price so a
    * setup deposit and the network's fees alone can be told apart.
@@ -108,7 +111,10 @@ function Details({ id, price, copy }: { id: string; price: FundingPrice; copy: C
       className="border-border mt-3 flex flex-col gap-3 border-t pt-3 text-[13.5px] leading-5"
     >
       {price.plan.usdcFromMain > 0n ? (
-        <Row term="For the app to spend" value={`$${formatUsdExact(price.plan.usdcFromMain)}`} />
+        <Row
+          term={copy.subject === 'grant' ? 'Put in the grant' : 'For the app to spend'}
+          value={`$${formatUsdExact(price.plan.usdcFromMain)}`}
+        />
       ) : null}
       {algo ? (
         algo.aside ? (

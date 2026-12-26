@@ -45,11 +45,12 @@ import {
   ADD_LABEL,
   NOT_AN_AMOUNT,
   QUOTE_FAILED_COPY,
-  READ_FAILED_COPY,
   TOP_UP_LABEL,
   TOP_UP_SWAP_ASIDE,
   WRONG_NETWORK_COPY,
+  type Subject,
   pinRefusalCopy,
+  readFailedCopy,
   topUpAlgoRow,
   topUpHeld,
   topUpLimit,
@@ -58,7 +59,14 @@ import {
 } from '../top-up-copy'
 import { CostCard, CostCardLoading, type CostCardCopy } from './cost-card'
 
-const COST_COPY: CostCardCopy = { algoRow: topUpAlgoRow, swapAside: TOP_UP_SWAP_ASIDE }
+const costCopy = (subject: Subject): CostCardCopy => ({
+  subject,
+  algoRow: topUpAlgoRow,
+  swapAside: TOP_UP_SWAP_ASIDE,
+})
+
+/** A connected app's grant is named by its site; the user's own has none. */
+const subjectOf = (fund: TopUpFundArgs): Subject => (fund.origin === null ? 'grant' : 'app')
 
 export interface TopUpConfirm {
   /** The grant and session the dialog read and priced with, for the run to use as they are. */
@@ -75,14 +83,16 @@ type OfferState =
   /** `retry`: reading again can be expected to do better. */
   | { kind: 'failed'; message: string; retry: boolean }
 
-function offerFailure(err: unknown): { message: string; retry: boolean } {
-  if (err instanceof PinnedGrantError) return { message: pinRefusalCopy(err.reason), retry: false }
+function offerFailure(err: unknown, subject: Subject): { message: string; retry: boolean } {
+  if (err instanceof PinnedGrantError) {
+    return { message: pinRefusalCopy(err.reason, subject), retry: false }
+  }
   if (err instanceof AccountChangedError) return { message: ACCOUNT_CHANGED_COPY, retry: false }
   if (err instanceof ConnectWrongNetworkError) {
     return { message: WRONG_NETWORK_COPY, retry: false }
   }
   if (err instanceof QuoteFailedError) return { message: QUOTE_FAILED_COPY, retry: true }
-  return { message: READ_FAILED_COPY, retry: true }
+  return { message: readFailedCopy(subject), retry: true }
 }
 
 export function TopUpDialog({
@@ -134,6 +144,7 @@ function TopUpBody({
   // or network, and the run is handed these same args, so it is held to the
   // grant the ceiling was priced for.
   const [opened] = useState(fund)
+  const subject = subjectOf(opened)
   const [deps] = useState(() => topUpFundDeps(opened))
   const [offer, setOffer] = useState<OfferState>({ kind: 'loading' })
   const [amount, setAmount] = useState('')
@@ -149,9 +160,9 @@ function TopUpBody({
       const read = await readFundOffer(deps)
       if (mine === loads.current) setOffer({ kind: 'ready', offer: read })
     } catch (err) {
-      if (mine === loads.current) setOffer({ kind: 'failed', ...offerFailure(err) })
+      if (mine === loads.current) setOffer({ kind: 'failed', ...offerFailure(err, subject) })
     }
-  }, [deps])
+  }, [deps, subject])
 
   useEffect(() => {
     void load()
@@ -174,7 +185,7 @@ function TopUpBody({
 
   let note: string | null = null
   if (amount.trim() !== '' && typed === null) note = NOT_AN_AMOUNT
-  else if (price?.refusal) note = topUpPriceNote(price.refusal)
+  else if (price?.refusal) note = topUpPriceNote(price.refusal, subject)
 
   const canConfirm = price !== null && price.refusal === null
   const confirm = () => {
@@ -259,7 +270,7 @@ function TopUpBody({
             <CostCard
               price={price}
               algoUsdPrice={ready.snapshot.algoUsdPrice}
-              copy={COST_COPY}
+              copy={costCopy(subject)}
               open={detailsOpen}
               onToggle={() => setDetailsOpen((o) => !o)}
               detailsId={`${id}-details`}
