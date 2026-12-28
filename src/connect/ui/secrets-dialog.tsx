@@ -3,6 +3,7 @@
 // and a new one made. Replacing a secret that got out is making the new one,
 // putting it where the old one was, and stopping the old one.
 
+import { Check, Copy } from 'lucide-react'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -14,6 +15,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 
 import { assertUserVerification } from '../../auth/webauthn'
 import { agentToken } from '../agent-keys'
@@ -37,6 +39,7 @@ import {
   limitOf,
 } from './grant-fields'
 import { SecretPanel } from './secret-panel'
+import { shortAddress } from './shell'
 
 /** The grant and session the dialog was opened with. */
 export type SecretsSession = Omit<StartSecretAddArgs, 'limits' | 'onSecret' | 'verify'>
@@ -172,6 +175,7 @@ function SecretsBody({
                   <span className="text-muted-foreground text-[12.5px] leading-4.5 tabular-nums">
                     {secretLine(key, agent)}
                   </span>
+                  <SecretAddress address={key.agent} />
                 </div>
                 {key.state === 'revoked' ? null : stopping === key.agent ? (
                   <div className="flex flex-col gap-2">
@@ -269,6 +273,30 @@ function SecretsBody({
         </Button>
       </DialogFooter>
     </>
+  )
+}
+
+/**
+ * The address a secret has on chain. zs-proxy lists a grant's keys by it and
+ * takes it whole to change one, and it is all that tells apart two secrets made
+ * with another tool.
+ */
+function SecretAddress({ address }: { address: string }) {
+  const { copied, copy } = useCopyToClipboard(address)
+  const short = shortAddress(address)
+  return (
+    <span className="text-muted-foreground flex items-center gap-1 text-[12.5px] leading-4.5">
+      Address {short}
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon-xs"
+        aria-label={copied ? `Copied address ${short}` : `Copy address ${short}`}
+        onClick={() => void copy()}
+      >
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+      </Button>
+    </span>
   )
 }
 

@@ -32,11 +32,14 @@ export const OPERATORS_LABEL = 'Operators'
 const count = (n: number | bigint, one: string, many: string) =>
   `${n} ${BigInt(n) === 1n ? one : many}`
 
+/** The grant by its number, which is all any other tool, such as zs-proxy, knows it by. */
+export const grantNumber = (row: Pick<GrantRow, 'grantId'>) => `Grant ${row.grantId}`
+
 /** The row's name: the site's, the user's own, or the grant's number where no record names it. */
 export const grantTitle = (
   row: Pick<GrantRow, 'grantId' | 'origin' | 'agent'>,
   originLabel: string,
-) => (row.origin === null ? row.agent?.name || `Grant ${row.grantId}` : originLabel)
+) => (row.origin === null ? row.agent?.name || grantNumber(row) : originLabel)
 
 /** Beside the balance: whom the app may pay. */
 export function operatorsLine(row: Pick<GrantRow, 'operators'>): string {

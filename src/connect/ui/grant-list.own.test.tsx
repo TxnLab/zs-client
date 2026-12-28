@@ -196,6 +196,8 @@ describe('the user’s own grants', () => {
     expect(screen.getByTestId('app-grants-list').contains(await rowEl(8))).toBe(true)
     expect(el.textContent).toContain('Nightly CI')
     expect(el.textContent).toContain('$0.25')
+    // zs-proxy knows it by nothing else.
+    expect(within(el).getByText('Grant 7')).toBeTruthy()
     expect(
       within(el)
         .getAllByRole('button')
@@ -555,6 +557,28 @@ describe('Secrets', () => {
     fireEvent.click(button(dialog, 'Done'))
     await waitFor(() => expect(screen.queryByTestId('secrets-dialog')).toBeNull())
     expect(document.body.textContent).not.toContain('zsg1:')
+  })
+
+  it('gives the address of each, whole when copied, as zs-proxy takes it', async () => {
+    const writeText = vi.fn(async (_text: string) => {})
+    vi.stubGlobal(
+      'navigator',
+      Object.assign(Object.create(navigator), { clipboard: { writeText } }),
+    )
+    try {
+      loadGrantRows.mockResolvedValue([own('Nightly CI', TWO)])
+      const items = within(await open()).getAllByRole('listitem')
+      for (const [i, address] of [KEY_0, KEY_1, OTHER].entries()) {
+        const short = `${address.slice(0, 6)}…${address.slice(-4)}`
+        expect(items[i].textContent).toContain(`Address ${short}`)
+        fireEvent.click(button(items[i], `Copy address ${short}`))
+        await within(items[i]).findByRole('button', { name: `Copied address ${short}` })
+        expect(writeText).toHaveBeenLastCalledWith(address)
+      }
+      expect(assertUserVerification).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('shows nothing without the passkey', async () => {
