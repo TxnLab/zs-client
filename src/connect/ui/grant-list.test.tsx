@@ -159,6 +159,7 @@ describe('GrantList', () => {
     expect(a.textContent).toContain('a.example')
     expect(a.textContent).toContain('$0.25')
     expect(a.textContent).toContain('Can pay 2 operators.')
+    expect(within(a).getByText('Grant 7')).toBeTruthy()
     expect((await rowEl(8)).textContent).toContain('$1.00')
     expect(loadGrantRows).toHaveBeenCalledWith({
       client: props.client,
@@ -183,7 +184,7 @@ describe('GrantList', () => {
     loadGrantRows.mockResolvedValue([row(12n, null)])
     show()
     const el = await rowEl(12)
-    expect(el.textContent).toContain('Grant 12')
+    expect(within(el).getAllByText('Grant 12')).toHaveLength(1)
     expect(el.textContent).toContain('this device can’t say which app it is.')
     expect(
       within(el)

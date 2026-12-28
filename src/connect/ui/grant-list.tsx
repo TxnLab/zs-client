@@ -27,6 +27,7 @@ import { AccountChangedError } from '../fund'
 import {
   GRANT_CONTROL_LABEL,
   OPERATORS_LABEL,
+  grantNumber,
   grantRowView,
   grantSwitchOffCopy,
   grantTitle,
@@ -426,6 +427,7 @@ function GrantRowItem({
   buttons: { text: string; onClick: () => void }[]
 }) {
   const label = labelOf(row)
+  const number = grantNumber(row)
   return (
     <div
       data-testid={`app-grant-row-${row.grantId}`}
@@ -437,6 +439,7 @@ function GrantRowItem({
           {view.side === 'balance' ? `$${formatUsdExact(row.usdc)}` : SWITCHED_OFF}
         </span>
       </div>
+      {number !== label ? <p className={NOTE}>{number}</p> : null}
       {view.details.map((line) => (
         <p key={line} className={NOTE}>
           {line}
