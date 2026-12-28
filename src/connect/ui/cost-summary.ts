@@ -21,7 +21,7 @@ export const SWAP_FEE_ALLOWANCE_MICROALGOS = 10_000n
  * `algoUsdPrice` is dollars per ALGO, null when unknown. A user who reads "at
  * most" must never lose more than it says, so with a swap neither side is the
  * estimate:
- * - USDC: what goes to the card plus the dearest swap swapWithinCeiling still
+ * - USDC: what goes to the grant plus the dearest swap swapWithinCeiling still
  *   accepts.
  * - ALGO: the group's, less the least the swap may deliver (its quote is held
  *   to `swapAlgo`, and the trade may then slip by the router's tolerance), plus
@@ -31,18 +31,17 @@ export function costSummary(price: FundingPrice, algoUsdPrice: number | null): C
   if (price.swapUsdc > 0n) {
     const usdc = `$${formatUsdCeil(price.plan.usdcFromMain + swapCeilingUsdc(price.swapUsdc))}`
     const algo =
-      price.plan.algoFromMain + SWAP_FEE_ALLOWANCE_MICROALGOS - leastAlgoBought(price.swapAlgo)
+      price.algoFromMain + SWAP_FEE_ALLOWANCE_MICROALGOS - leastAlgoBought(price.swapAlgo)
     return {
       total: algo > 0n ? `${usdc} and ${formatAlgoCeil(algo)} ALGO` : usdc,
       note: `Includes about $${formatUsdCeil(price.swapUsdc)} converted to ALGO`,
     }
   }
   const usdc = `$${formatUsdExact(price.plan.usdcFromMain)}`
-  if (price.plan.algoFromMain === 0n) return { total: usdc, note: null }
-  const algo = `${formatAlgoCeil(price.plan.algoFromMain)} ALGO`
+  if (price.algoFromMain === 0n) return { total: usdc, note: null }
+  const algo = `${formatAlgoCeil(price.algoFromMain)} ALGO`
   const total = price.plan.usdcFromMain > 0n ? `${usdc} and ${algo}` : algo
-  const dollars =
-    algoUsdPrice === null ? null : algoInDollars(price.plan.algoFromMain, algoUsdPrice)
+  const dollars = algoUsdPrice === null ? null : algoInDollars(price.algoFromMain, algoUsdPrice)
   if (!setsUp(price)) {
     return {
       total,
@@ -65,9 +64,9 @@ function algoInDollars(microalgos: bigint, algoUsdPrice: number): number {
   return (Number(microalgos) / 1_000_000) * algoUsdPrice
 }
 
-/** Whether the group pays for any of the card's setup, or only its own fees. */
+/** Whether the group pays into the grant's deposit, or only its own fees. */
 export function setsUp(price: FundingPrice): boolean {
-  return price.plan.legs.some((leg) => leg.kind === 'pay-card' && leg.amount > 0n)
+  return price.plan.deposit > 0n
 }
 
 /**

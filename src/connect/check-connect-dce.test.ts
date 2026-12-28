@@ -43,9 +43,10 @@ describe('check-connect-dce', () => {
   })
 
   it.each([
+    'zerosignal/connect-grant/v1',
+    'zerosignal/connect-grant-lease/v1',
     'zerosignal/connect/v1',
     'zerosignal/connect-tombstone/v1',
-    'zs-connect-fund',
     'zs-connect:',
     'connect:note:',
     'connect:app:',
@@ -55,7 +56,7 @@ describe('check-connect-dce', () => {
     'zs-connect-revoke-floor',
     'the revoke confirmed, but the chain does not show it',
     'Could not get a price for converting USDC to ALGO',
-    'The payment to the app did not go through',
+    'nothing was set aside for the app',
     'Before you move, switch off',
     'Recording this costs',
     'is now under your key',
@@ -63,9 +64,15 @@ describe('check-connect-dce', () => {
     'Getting your money back',
     'can no longer connect to ZeroSignal',
     'before topping up an app',
-    'Its account is low on ALGO for fees',
+    'setup deposit is short of what it needs',
+    'Its key no longer works. Switch it off',
+    'Pick at least one operator',
     'App accounts',
-    'Apps that pay from an account you gave them',
+    'Apps and agents you have set money aside for',
+    'zerosignal/agent-grant/v1',
+    'connect:name:',
+    'ZS_GRANT_TOKEN',
+    'None of its secrets work',
   ])('fails on the marker %s, naming it and the file', (marker) => {
     const r = run(bundle(`f("${marker}")`))
     expect(r.status).toBe(1)

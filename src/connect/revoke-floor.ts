@@ -2,15 +2,12 @@
  * The round a Connect read must not be behind, per network and user account.
  *
  * The public algod is load-balanced: a read can come from a node behind the
- * one that confirmed a revoke. Planned from such a read, a revoke resends what
- * already landed, a Settings row flips back to "live", and the approval popup
- * takes a generation that was just revoked for the live one: a tombstone read
- * from before its write reads as unset, and a swept card closes, which
- * clears the auth-addr the revoke put on it, so it reads as an empty card the
- * popup would fund and hand the key of to the app again. So every revoke
- * raises this floor to the round its group confirmed in (or could last have
- * landed in, when that is undecided), and every read that decides a card
- * waits for a node at or past it.
+ * one that confirmed a group. Planned from such a read, a switch-off resends
+ * what already landed, a Settings row flips back to "live", and the approval
+ * popup makes a second grant for a site whose first has just landed. So every
+ * group raises this floor to the round it confirmed in (or could last have
+ * landed in, when that is undecided), and every read that a run, a row or the
+ * popup acts on waits for a node at or past it.
  *
  * Kept in localStorage, not in memory: the Settings tab, a second tab and the
  * approval popup each read the chain, and the popup is another window.

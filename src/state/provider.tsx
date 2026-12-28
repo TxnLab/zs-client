@@ -28,6 +28,7 @@ import { isRecoveryInFlight } from '../auth/route-gate.ts'
 import { diagnosticsStore } from '../diagnostics/store.ts'
 import { journalStore } from '../diagnostics/journal.ts'
 import { diagnosticsEnabled } from '../diagnostics/enabled.ts'
+import { useGrantNameSync } from './grant-name-sync.ts'
 import { startTicketReconciler } from './ticket-reconciler.ts'
 import { installSearchIndexCodec, dropSearchIndexCodec } from '../rag/index-store.ts'
 import {
@@ -262,6 +263,10 @@ export function AppStoreProvider({ children }: { children: ReactNode }) {
       dropMirror()
     }
   }, [sessionReady, sessionClient, credentialId, codec])
+
+  // The names of the user's own spending grants travel in the mirror beside the
+  // chats. Apart from the mirror's own effect: neither has to be there first.
+  useGrantNameSync(session)
 
   useEffect(() => {
     // Conversation + journal listeners are codec-free; register

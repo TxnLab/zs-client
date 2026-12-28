@@ -16,7 +16,8 @@
  *
  * The rootKey and prfBytes never cross the port. Replies carry signatures and
  * public keys, except the deliberate secrets: `derive` (a purpose-bound AGE
- * identity), `connectSeed` (a card's seed, after UV) and `exportPhrase`.
+ * identity), `connectGrantSeed` and `connectAgentSeed` (a key on a spending
+ * grant, after UV) and `exportPhrase`.
  *
  * The primary slot also yields the Solana account (`solanaKey`, `solanaSign`),
  * derived from the same `prfBytes` by the SDK's `solanaKeyFromEntropy`, so the
@@ -42,6 +43,8 @@ import { xhdRootFromPhrase } from '@txnlab/zerosignal/accounts/xhd'
 
 import { resolveEscrowAppId } from '../algorand/escrow-app-id'
 import { genesisHashOf, resolveNetwork } from '../algorand/network'
+import { MAX_AGENT_KEYS, deriveAgentKeySeed } from '../connect/agent-key'
+import { deriveGrantKeySeed, deriveGrantLease } from '../connect/grant-key'
 import { canonicalConnectOrigin } from '../connect/origin'
 import { connectOriginAllowed, connectOriginPolicy } from '../connect/origin-policy'
 import { ConnectDerivationError, deriveConnectSeed } from '../connect/seed'
@@ -106,39 +109,61 @@ export type VaultRequest =
    */
   | { type: 'derive'; info: string; slot?: SignSlot }
   /**
-   * ZeroSignal Connect: the plain Ed25519 seed for one app origin and
-   * generation (`../connect/seed.ts`), from the primary rootKey. Unlike
-   * `derive`, the bytes that cross the port are a spendable key, handed on to
-   * another origin; the worker builds the HKDF input itself from a
-   * canonicalized origin, so no caller-chosen `info` reaches this path. The
-   * page that asks must have run a fresh UV assertion first, as for
-   * `exportPhrase`. Replies `invalid-connect-request` for an origin or
-   * generation it refuses, and for an origin this build does not let connect
+   * ZeroSignal Connect: the public key one site has on each of these spending
+   * grants, and its groups' lease (`../connect/grant-key.ts`), from the
+   * primary rootKey, for the network and escrow app this build is on. No key
+   * material crosses the port, so this needs no UV. Replies
+   * `invalid-connect-request` for an origin or a grant id it refuses.
+   */
+  | { type: 'connectGrantKeys'; origin: string; grantIds: string[] }
+  /**
+   * ZeroSignal Connect: the Ed25519 seed of a site's key on one spending
+   * grant. Unlike `derive`, the bytes that cross the port are a key that
+   * spends, handed on to another origin; the worker builds the HKDF input
+   * itself, with its own network and app id, so no caller-chosen `info`
+   * reaches this path. The page that asks must have run a fresh UV assertion
+   * first, as for `exportPhrase`. Refuses what `connectGrantKeys` does, and
+   * an origin this build does not let connect
    * (`../connect/origin-policy.ts`): the page checks that too, and this is
    * the check no page path can skip.
    */
-  | { type: 'connectSeed'; origin: string; generation: number }
+  | { type: 'connectGrantSeed'; origin: string; grantId: string }
   /**
-   * ZeroSignal Connect: the public keys for one origin and generation, the
+   * The public keys numbered `from` to `from + count - 1` of a spending grant
+   * the user made themselves (`../connect/agent-key.ts`), whether or not they
+   * were ever put on it. From the primary rootKey, for this build's network
+   * and escrow app. No key material crosses the port, so this needs no UV.
+   */
+  | { type: 'connectAgentKeys'; grantId: string; from: number; count: number }
+  /**
+   * The Ed25519 seed of one such key, for the user to give a CI job or another
+   * agent. The page that asks must have run a fresh UV assertion first, as for
+   * `exportPhrase`. No origin policy applies: the seed goes to the user, on
+   * this page, and to no other origin.
+   */
+  | { type: 'connectAgentSeed'; grantId: string; index: number }
+  /**
+   * ZeroSignal Connect, for the accounts it gave apps before spending grants
+   * ("cards"): the public keys for one origin and generation, the
    * card's and its tombstone key's (`../connect/tombstone.ts`). No key
    * material crosses the port, so this needs no UV. The keys are not secrets
-   * either: the page names the tombstone's box to algod on every connect.
+   * either: the page names the tombstone's box to algod on every read.
    * `slot: 'auxiliary'` answers for the account an account move is leaving,
    * so the move can see which of its apps still hold money; replies
    * `no-session-key` when that slot is empty.
    */
   | { type: 'connectKeys'; origin: string; generation: number; slot?: SignSlot }
   /**
-   * ZeroSignal Connect: sign a transaction as one of an origin's keys, so the
-   * page can fund, set up and revoke the card's account without a seed
-   * crossing the port. Primary slot only.
+   * ZeroSignal Connect: sign a transaction as one of an origin's card keys, so
+   * the page can revoke the card without a seed crossing the port. Primary
+   * slot only.
    *
    * `key: 'card'` signs only bytes that carry algosdk's transaction tag
    * (`TX`): not a LogicSig program, which would delegate the account, and not
    * arbitrary data. `key: 'tombstone'` signs only the `setTombstone` call that
    * writes that key's own box, on this build's escrow app and network, byte
    * for byte (`../connect/tombstone-rule.ts`): the box is the revocation
-   * record, and the key signs nothing else. Unlike `connectSeed` both answer
+   * record, and the key signs nothing else. Unlike `connectGrantSeed` both answer
    * for an origin the build no longer lets connect, since revoking such an
    * app still needs them.
    */
@@ -199,7 +224,10 @@ export interface VaultResponseByType {
   sign: { signature: number[] }
   signBytes: { signature: number[] }
   derive: { identity: string }
-  connectSeed: { seed: number[]; publicKey: number[] }
+  connectGrantKeys: { keys: number[][]; lease: number[] }
+  connectGrantSeed: { seed: number[]; publicKey: number[] }
+  connectAgentKeys: { keys: number[][] }
+  connectAgentSeed: { seed: number[]; publicKey: number[] }
   connectKeys: { card: number[]; tombstone: number[] }
   connectSign: { signature: number[] }
   clear: { ok: true }
@@ -440,7 +468,109 @@ export function handleMessage(port: MessagePortLike, data: unknown) {
       }
       break
     }
-    case 'connectSeed':
+    case 'connectGrantKeys':
+    case 'connectGrantSeed': {
+      // The literal, for the reason the card's requests below give.
+      if (import.meta.env.VITE_ZS_CONNECT !== '1') {
+        replyError('unknown-message', `unknown message type: ${data.type}`)
+        return
+      }
+      const key = state.rootKey
+      if (!key) {
+        replyError('no-session-key', 'no primary session key loaded')
+        return
+      }
+      let seed: Uint8Array | null = null
+      try {
+        const origin = canonicalConnectOrigin(data.origin)
+        if (
+          data.type === 'connectGrantSeed' &&
+          origin !== null &&
+          !connectOriginAllowed(origin, connectOriginPolicy(), resolveNetwork())
+        ) {
+          replyError('invalid-connect-request', 'this origin may not connect')
+          return
+        }
+        const scope = {
+          network: resolveNetwork(),
+          escrowAppId: resolveEscrowAppId(),
+          origin: data.origin,
+        }
+        if (data.type === 'connectGrantKeys') {
+          const keys = data.grantIds.map((id) => {
+            seed = deriveGrantKeySeed(key, scope, id)
+            const publicKey = Array.from(ed25519.getPublicKey(seed))
+            seed.fill(0)
+            return publicKey
+          })
+          const lease = Array.from(deriveGrantLease(key, scope))
+          replySuccess({ type: 'connectGrantKeys', keys, lease })
+        } else {
+          seed = deriveGrantKeySeed(key, scope, data.grantId)
+          replySuccess({
+            type: 'connectGrantSeed',
+            seed: Array.from(seed),
+            publicKey: Array.from(ed25519.getPublicKey(seed)),
+          })
+        }
+      } catch (err) {
+        if (err instanceof ConnectDerivationError) {
+          replyError('invalid-connect-request', err.message)
+        } else {
+          replyError('internal', err instanceof Error ? err.message : String(err))
+        }
+      } finally {
+        seed?.fill(0)
+      }
+      break
+    }
+    case 'connectAgentKeys':
+    case 'connectAgentSeed': {
+      // The literal, for the reason the card's requests below give.
+      if (import.meta.env.VITE_ZS_CONNECT !== '1') {
+        replyError('unknown-message', `unknown message type: ${data.type}`)
+        return
+      }
+      const key = state.rootKey
+      if (!key) {
+        replyError('no-session-key', 'no primary session key loaded')
+        return
+      }
+      let seed: Uint8Array | null = null
+      try {
+        const scope = { network: resolveNetwork(), escrowAppId: resolveEscrowAppId() }
+        if (data.type === 'connectAgentKeys') {
+          // Before the loop: a page's absurd count must not hold the worker,
+          // which every tab signs through.
+          if (!Number.isInteger(data.count) || data.count < 1 || data.count > MAX_AGENT_KEYS) {
+            throw new ConnectDerivationError(`not a number of agent keys: ${data.count}`)
+          }
+          const keys: number[][] = []
+          for (let i = 0; i < data.count; i++) {
+            seed = deriveAgentKeySeed(key, scope, data.grantId, data.from + i)
+            keys.push(Array.from(ed25519.getPublicKey(seed)))
+            seed.fill(0)
+          }
+          replySuccess({ type: 'connectAgentKeys', keys })
+        } else {
+          seed = deriveAgentKeySeed(key, scope, data.grantId, data.index)
+          replySuccess({
+            type: 'connectAgentSeed',
+            seed: Array.from(seed),
+            publicKey: Array.from(ed25519.getPublicKey(seed)),
+          })
+        }
+      } catch (err) {
+        if (err instanceof ConnectDerivationError) {
+          replyError('invalid-connect-request', err.message)
+        } else {
+          replyError('internal', err instanceof Error ? err.message : String(err))
+        }
+      } finally {
+        seed?.fill(0)
+      }
+      break
+    }
     case 'connectKeys':
     case 'connectSign': {
       // The literal, so a build without the flag carries a worker that will
@@ -450,7 +580,7 @@ export function handleMessage(port: MessagePortLike, data: unknown) {
         return
       }
       // Only connectKeys reads the auxiliary slot: it hands out public keys,
-      // where the other two hand out a key or a signature.
+      // where connectSign hands out a signature.
       const slot: SignSlot =
         data.type === 'connectKeys' && data.slot === 'auxiliary' ? 'auxiliary' : 'primary'
       const key = slot === 'auxiliary' ? state.auxRootKey : state.rootKey
@@ -460,16 +590,6 @@ export function handleMessage(port: MessagePortLike, data: unknown) {
       }
       let seed: Uint8Array | null = null
       try {
-        if (data.type === 'connectSeed') {
-          const origin = canonicalConnectOrigin(data.origin)
-          if (
-            origin !== null &&
-            !connectOriginAllowed(origin, connectOriginPolicy(), resolveNetwork())
-          ) {
-            replyError('invalid-connect-request', 'this origin may not connect')
-            return
-          }
-        }
         if (data.type === 'connectSign') {
           const signKey = data.key as string
           if (signKey !== 'card' && signKey !== 'tombstone') {
@@ -504,13 +624,7 @@ export function handleMessage(port: MessagePortLike, data: unknown) {
           }
         }
         seed = deriveConnectSeed(key, data.origin, data.generation)
-        if (data.type === 'connectSeed') {
-          replySuccess({
-            type: 'connectSeed',
-            seed: Array.from(seed),
-            publicKey: Array.from(ed25519.getPublicKey(seed)),
-          })
-        } else if (data.type === 'connectKeys') {
+        if (data.type === 'connectKeys') {
           replySuccess({
             type: 'connectKeys',
             card: Array.from(ed25519.getPublicKey(seed)),

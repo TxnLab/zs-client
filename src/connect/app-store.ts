@@ -4,16 +4,22 @@
 // the chat DB's `DB_VERSION` is untouched and an account move starts the new
 // profile with no list rather than ciphertext it cannot open.
 //
-// **The origin is the secret; the id is not.** A row is keyed by
-// `<network>:<cardAddress>` in the clear. The card address is already tied to
-// the user's account on chain (the fund group sends to it), so keying by it
-// reveals nothing a chain reader lacks. The origin, which names the site the
-// user uses, is only in the sealed record, so a stolen profile shows card
-// addresses and no app names.
+// It holds three kinds of row. A grant's (version 2) names the site a spending
+// grant was made for, which nothing on chain says. A card's (version 1) is of
+// an account an earlier build gave an app: read, so Settings can still switch
+// it off, and never written. The third (version 3) is the user's own name for a
+// grant they made themselves, and is ./agent-names's.
+//
+// **The origin is the secret; the id is not.** A row is keyed in the clear by
+// what is public on chain: the network and the grant's number, or the card's
+// address. Both are already tied to the user's account there, so keying by
+// them reveals nothing a chain reader lacks. The origin, which names the site
+// the user uses, is only in the sealed record, so a stolen profile shows no
+// app names.
 //
 // **Writes follow `persistence/zs-journal.ts`, not `connection-store.ts`.** A
-// record must be on disk before a transaction that funds its card is signed,
-// or a reload between the two leaves a card holding money that no list shows.
+// record must be on disk before a transaction that makes its grant is signed,
+// or a reload between the two leaves a grant no list on this device can name.
 // So a write asks for strict durability and resolves on the transaction's
 // commit, never on the request's success, which a later abort can undo.
 //
@@ -27,15 +33,15 @@
 // length would name the app. The plaintext is padded with trailing spaces to
 // `SEALED_PLAINTEXT_LENGTH`, which `JSON.parse` ignores.
 //
-// Nothing here deletes a row. A row that does not open (another key, another
-// version) is skipped when listing, never removed, so a profile that comes
-// back finds it. Save never deletes either, but it does decide what to do with
-// a row it cannot read: one of another version (`v` is not ours) makes it
-// throw and write nothing, because a v1 writer must not replace what a later
-// build stored; one of the current version that fails to open (corrupt, or
-// sealed under a key this profile no longer derives) is overwritten with
-// `addedAt` restarted, because it was already unreadable and refusing would
-// stop this device ever recording that card again.
+// Nothing here deletes a site's row or a card's. A row that does not open
+// (another key, another version) is skipped when listing, never removed, so a
+// profile that comes back finds it. Save never deletes either, but it does
+// decide what to do with a row it cannot read: one of a later version makes it
+// throw and write nothing, because this writer must not replace what a later
+// build stored; one of its own version that fails to open (corrupt, or sealed
+// under a key this profile no longer derives) is overwritten with `addedAt`
+// restarted, because it was already unreadable and refusing would stop this
+// device ever recording that grant again.
 //
 // An account move (`migration/discard-source.ts`) does not delete this
 // database, unlike the connectors one. Its rows are the device's only pointer
@@ -48,14 +54,15 @@ import type { EncryptionCodec } from '../persistence/codec.ts'
 const DB_VERSION = 1
 const STORE = 'apps'
 
-/** Bumped only by a change a v1 reader must refuse rather than misread. */
+/** Each bumped only by a change its readers must refuse rather than misread. */
 export const CONNECT_APP_RECORD_VERSION = 1
+export const CONNECT_GRANT_RECORD_VERSION = 2
 
 export const OPEN_TIMEOUT_MS = 10_000
 
 /**
  * Every row's plaintext is padded to this many characters before sealing. The
- * worst real record measures 540 (see app-store.test.ts); the rest is headroom.
+ * worst real record measures 478 (see app-store.test.ts); the rest is headroom.
  */
 export const SEALED_PLAINTEXT_LENGTH = 1024
 
@@ -71,7 +78,7 @@ export class ConnectStoreError extends Error {
   }
 }
 
-/** The sealed plaintext. */
+/** The sealed plaintext of a card's row. */
 export interface ConnectApp {
   id: string
   network: Network
@@ -85,14 +92,26 @@ export interface ConnectApp {
   seenAt: number
 }
 
-export interface ConnectAppEntry {
+export interface ConnectGrantEntry {
   network: Network
   origin: string
-  generation: number
-  cardAddress: string
+  escrowAppId: bigint
+  /** Decimal. */
+  grantId: string
 }
 
-interface StoredRecord {
+/** The sealed plaintext of a grant's row. */
+export interface ConnectGrant extends Omit<ConnectGrantEntry, 'escrowAppId'> {
+  id: string
+  /** Decimal: JSON holds no bigint. */
+  escrowAppId: string
+  /** Epoch ms this device first recorded the grant. */
+  addedAt: number
+  /** Epoch ms of the last approval on this device that reached the grant. */
+  seenAt: number
+}
+
+export interface StoredRecord {
   id: string
   v: number
   sealed: Uint8Array
@@ -102,9 +121,18 @@ export function connectAppId(network: Network, cardAddress: string): string {
   return `${network}:${cardAddress}`
 }
 
+/** No card's: an address holds no colon, and is longer than "g". */
+export function connectGrantId(e: {
+  network: Network
+  escrowAppId: bigint | string
+  grantId: string
+}): string {
+  return `${e.network}:g:${e.escrowAppId}:${e.grantId}`
+}
+
 /**
  * The record key is the id, so without it in the AAD a row copied over another
- * card's key would open and list the wrong app against that card.
+ * row's key would open and list the wrong app against that grant or card.
  */
 export function connectAppAad(id: string): Uint8Array {
   return new TextEncoder().encode(`connect:app:${id}`)
@@ -157,7 +185,10 @@ function openDb(credentialId: string): Promise<IDBDatabase> {
   })
 }
 
-async function withDb<T>(credentialId: string, fn: (db: IDBDatabase) => Promise<T>): Promise<T> {
+export async function withDb<T>(
+  credentialId: string,
+  fn: (db: IDBDatabase) => Promise<T>,
+): Promise<T> {
   const db = await openDb(credentialId)
   try {
     return await fn(db)
@@ -169,7 +200,7 @@ async function withDb<T>(credentialId: string, fn: (db: IDBDatabase) => Promise<
 }
 
 /** Resolved on commit, not on the request: an aborted write must not read as saved. */
-function run<T>(
+export function run<T>(
   db: IDBDatabase,
   mode: IDBTransactionMode,
   op: (store: IDBObjectStore) => IDBRequest<T>,
@@ -183,91 +214,95 @@ function run<T>(
   })
 }
 
-export async function sealConnectApp(
-  app: ConnectApp,
+export async function sealConnectGrant(
+  grant: ConnectGrant,
   codec: EncryptionCodec,
 ): Promise<StoredRecord> {
-  const json = JSON.stringify(app)
+  const json = JSON.stringify(grant)
   // Never seal an unpadded row: its length would carry the origin's.
   if (json.length > SEALED_PLAINTEXT_LENGTH) {
     throw new ConnectStoreError('the app record is too long to store')
   }
   return {
-    id: app.id,
-    v: CONNECT_APP_RECORD_VERSION,
-    sealed: await codec.encrypt(json.padEnd(SEALED_PLAINTEXT_LENGTH, ' '), connectAppAad(app.id)),
+    id: grant.id,
+    v: CONNECT_GRANT_RECORD_VERSION,
+    sealed: await codec.encrypt(json.padEnd(SEALED_PLAINTEXT_LENGTH, ' '), connectAppAad(grant.id)),
   }
 }
 
 /**
- * Null for anything that cannot be trusted as this row's app: an unknown
- * version, a seal under a key this profile cannot derive, a row moved from
- * another id, or a plaintext whose own fields do not make the id it sits under.
+ * Null for anything that cannot be trusted as this row's: another version, a
+ * seal under a key this profile cannot derive, a row moved from another id, or
+ * a plaintext whose own fields do not make the id it sits under.
  */
-export async function unsealConnectApp(
+async function unseal<T extends { id: string }>(
   stored: StoredRecord,
   codec: EncryptionCodec,
-): Promise<ConnectApp | null> {
-  if (stored.v !== CONNECT_APP_RECORD_VERSION) return null
+  version: number,
+  idOf: (row: T) => string,
+): Promise<T | null> {
+  if (stored.v !== version) return null
   try {
-    const app = JSON.parse(
-      await codec.decrypt(stored.sealed, connectAppAad(stored.id)),
-    ) as ConnectApp
-    if (app.id !== stored.id) return null
-    if (app.id !== connectAppId(app.network, app.cardAddress)) return null
-    return app
+    const row = JSON.parse(await codec.decrypt(stored.sealed, connectAppAad(stored.id))) as T
+    return row.id === stored.id && idOf(row) === stored.id ? row : null
   } catch {
     return null
   }
 }
 
-export async function saveConnectApp(
+export function unsealConnectApp(
+  stored: StoredRecord,
+  codec: EncryptionCodec,
+): Promise<ConnectApp | null> {
+  return unseal<ConnectApp>(stored, codec, CONNECT_APP_RECORD_VERSION, (app) =>
+    connectAppId(app.network, app.cardAddress),
+  )
+}
+
+export function unsealConnectGrant(
+  stored: StoredRecord,
+  codec: EncryptionCodec,
+): Promise<ConnectGrant | null> {
+  return unseal<ConnectGrant>(stored, codec, CONNECT_GRANT_RECORD_VERSION, connectGrantId)
+}
+
+export async function saveConnectGrant(
   credentialId: string,
-  entry: ConnectAppEntry,
+  entry: ConnectGrantEntry,
   codec: EncryptionCodec,
   now: number = Date.now(),
-): Promise<ConnectApp> {
-  const id = connectAppId(entry.network, entry.cardAddress)
+): Promise<ConnectGrant> {
+  const id = connectGrantId(entry)
   return withDb(credentialId, async (db) => {
     const existing = await run<StoredRecord | undefined>(db, 'readonly', (s) => s.get(id))
-    if (existing && existing.v !== CONNECT_APP_RECORD_VERSION) {
-      throw new ConnectStoreError('this card is recorded by a newer version of the app')
+    if (existing && existing.v !== CONNECT_GRANT_RECORD_VERSION) {
+      throw new ConnectStoreError('this grant is recorded by a newer version of the app')
     }
-    const prior = existing ? await unsealConnectApp(existing, codec) : null
-    const app: ConnectApp = {
+    const prior = existing ? await unsealConnectGrant(existing, codec) : null
+    const grant: ConnectGrant = {
       network: entry.network,
       origin: entry.origin,
-      generation: entry.generation,
-      cardAddress: entry.cardAddress,
+      escrowAppId: entry.escrowAppId.toString(),
+      grantId: entry.grantId,
       id,
-      rail: 'algorand',
       addedAt: prior ? prior.addedAt : now,
       seenAt: now,
     }
-    const record = await sealConnectApp(app, codec)
+    const record = await sealConnectGrant(grant, codec)
     await run(db, 'readwrite', (s) => s.put(record))
-    return app
+    return grant
   })
 }
 
-export async function listConnectApps(
+/** Every row of this device's that opens, of either kind. */
+export async function listConnected(
   credentialId: string,
   codec: EncryptionCodec,
-): Promise<ConnectApp[]> {
+): Promise<{ cards: ConnectApp[]; grants: ConnectGrant[] }> {
   return withDb(credentialId, async (db) => {
     const rows = await run<StoredRecord[]>(db, 'readonly', (s) => s.getAll())
-    const apps = await Promise.all(rows.map((r) => unsealConnectApp(r, codec)))
-    return apps.filter((a): a is ConnectApp => a !== null)
-  })
-}
-
-export async function loadConnectApp(
-  credentialId: string,
-  id: string,
-  codec: EncryptionCodec,
-): Promise<ConnectApp | null> {
-  return withDb(credentialId, async (db) => {
-    const row = await run<StoredRecord | undefined>(db, 'readonly', (s) => s.get(id))
-    return row ? unsealConnectApp(row, codec) : null
+    const cards = await Promise.all(rows.map((r) => unsealConnectApp(r, codec)))
+    const grants = await Promise.all(rows.map((r) => unsealConnectGrant(r, codec)))
+    return { cards: cards.filter((c) => c !== null), grants: grants.filter((g) => g !== null) }
   })
 }

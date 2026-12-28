@@ -3,9 +3,9 @@
  * with that account's money.
  *
  * The approval popup is its own tab, and the autoswap watcher runs in the chat
- * tab. An approval that buys ALGO for a card's setup lifts the account above
+ * tab. An approval that buys ALGO for a grant's deposit lifts the account above
  * the level the watcher sweeps at, and the watcher would sell that ALGO back
- * before the fund group used it. The watcher's own suspend switch
+ * before the approval's group used it. The watcher's own suspend switch
  * (../funding/autoswap-bus) is a counter in one tab's memory, so it cannot
  * hold off another tab's watcher. A Web Lock can.
  */

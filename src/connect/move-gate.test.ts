@@ -2,10 +2,12 @@ import algosdk from 'algosdk'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { VaultRequestError } from '../auth/session-client'
+import { ownedGrant } from '../test/grants'
 import type { AppRow } from './app-rows'
-import type { ConnectApp } from './app-store'
+import type { ConnectApp, ConnectGrant } from './app-store'
 import { ConnectWrongNetworkError } from './chain'
 import { AccountChangedError } from './fund'
+import type { OwnedGrant } from './grant-read'
 import type { RevokeRowState } from './revoke-plan'
 
 const key = (n: number) => new Uint8Array(32).fill(n)
@@ -18,7 +20,11 @@ const m = vi.hoisted(() => ({
   apps: [] as ConnectApp[],
   rows: new Map<string, RevokeRowState | Error>(),
   readRow: vi.fn(),
-  listConnectApps: vi.fn(),
+  records: [] as ConnectGrant[],
+  names: [] as unknown[],
+  owned: [] as OwnedGrant[],
+  readOwner: vi.fn(),
+  listConnected: vi.fn(),
   auxiliaryStoreCodec: vi.fn(async (_c: unknown, _source: string) => ({ name: 'aux' })),
   connectCodecs: vi.fn(async (_c: unknown, _main: string) => ({ store: { name: 'store' } })),
   rail: 'algorand' as 'algorand' | 'solana',
@@ -39,8 +45,11 @@ vi.mock('../rail/rail', () => ({
 }))
 
 vi.mock('./app-store', () => ({
-  listConnectApps: (cred: string, codec: unknown) => m.listConnectApps(cred, codec),
+  listConnected: (cred: string, codec: unknown) => m.listConnected(cred, codec),
 }))
+vi.mock('./agent-names', () => ({ listGrantNames: async () => m.names }))
+vi.mock('./grant-owner', () => ({ readOwner: (args: unknown) => m.readOwner(args) }))
+vi.mock('../algorand/escrow-app-id', () => ({ resolveEscrowAppId: () => 3628061142n }))
 vi.mock('./connect-codecs', () => ({
   connectCodecs: (c: unknown, main: string) => m.connectCodecs(c, main),
   auxiliaryStoreCodec: (c: unknown, source: string) => m.auxiliaryStoreCodec(c, source),
@@ -126,7 +135,11 @@ beforeEach(() => {
   m.settingNetwork = 'mainnet'
   m.apps = []
   m.rows.clear()
-  m.listConnectApps.mockImplementation(async () => m.apps)
+  m.records = []
+  m.names = []
+  m.owned = []
+  m.readOwner.mockReset().mockImplementation(async () => ({ grants: m.owned }))
+  m.listConnected.mockReset().mockImplementation(async () => ({ cards: m.apps, grants: m.records }))
   m.readRow.mockImplementation(async ({ cardAddress }: { cardAddress: string }) => {
     const value = m.rows.get(cardAddress)
     if (value instanceof Error) throw value
@@ -227,9 +240,8 @@ describe('checkConnectMoveGate: which rows hold a move', () => {
     const result = await gate()
     expect(result).toEqual({
       kind: 'blocked',
-      apps: [{ origin: 'https://a.example' }, { origin: 'https://c.example' }],
       message:
-        'Before you move, switch off a.example and c.example and get back what is in their accounts. Your new account won’t be able to.',
+        'Before you move, switch off a.example and c.example and get back what is in them. Your new account won’t be able to.',
       action: 'Open App accounts',
     })
   })
@@ -250,7 +262,7 @@ describe('checkConnectMoveGate: which rows hold a move', () => {
     m.rows.set(CARD_B, 'live')
     expect(await gate()).toMatchObject({
       message:
-        'Before you move, switch off a.example and b.example, and get back what is in b.example’s account. Your new account won’t be able to.',
+        'Before you move, switch off a.example and b.example, and get back what is in b.example. Your new account won’t be able to.',
     })
     m.apps = [
       app('https://a.example', CARD_A),
@@ -260,7 +272,7 @@ describe('checkConnectMoveGate: which rows hold a move', () => {
     m.rows.set(CARD_C, 'held')
     expect(await gate()).toMatchObject({
       message:
-        'Before you move, switch off a.example, b.example and c.example, and get back what is in the accounts of b.example and c.example. Your new account won’t be able to.',
+        'Before you move, switch off a.example, b.example and c.example, and get back what is in b.example and c.example. Your new account won’t be able to.',
     })
   })
 
@@ -269,7 +281,7 @@ describe('checkConnectMoveGate: which rows hold a move', () => {
     m.rows.set(CARD_A, 'live')
     expect(await gate()).toMatchObject({
       message:
-        'Before you move, switch off a.example and get back what is in its account. Your new account won’t be able to.',
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to.',
     })
     m.apps = [
       app('https://a.example', CARD_A),
@@ -279,8 +291,112 @@ describe('checkConnectMoveGate: which rows hold a move', () => {
     m.rows.set(CARD_B, 'held').set(CARD_C, 'exposed')
     expect(await gate()).toMatchObject({
       message:
-        'Before you move, switch off a.example, b.example and c.example and get back what is in their accounts. Your new account won’t be able to.',
+        'Before you move, switch off a.example, b.example and c.example and get back what is in them. Your new account won’t be able to.',
     })
+  })
+})
+
+describe('checkConnectMoveGate: the grants the account owns', () => {
+  const record = (over: Partial<ConnectGrant> = {}): ConnectGrant => ({
+    id: 'mainnet:g:3628061142:7',
+    network: 'mainnet',
+    origin: 'https://a.example',
+    escrowAppId: '3628061142',
+    grantId: '7',
+    addedAt: 1,
+    seenAt: 1,
+    ...over,
+  })
+
+  it('reads them for the account being moved from, on the network asked for', async () => {
+    expect(await gate()).toEqual({ kind: 'clear' })
+    expect(m.readOwner).toHaveBeenCalledExactlyOnceWith({
+      network: 'mainnet',
+      mainAddress: SOURCE,
+    })
+  })
+
+  // Even one switched off with nothing left but its deposit: only its owner
+  // can take that out.
+  it.each([
+    ['one that works', {}],
+    ['one switched off', { status: 2, usdcBalance: 0n }],
+  ])('any holds the move: %s', async (_name, over) => {
+    m.owned = [ownedGrant(over)]
+    m.records = [record()]
+    expect(await gate()).toEqual({
+      kind: 'blocked',
+      message:
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to.',
+      action: 'Open App accounts',
+    })
+  })
+
+  // A record of the same number on another network, or in another escrow, is
+  // some other grant's.
+  it.each([
+    ['no record', []],
+    ['another grant’s', [record({ grantId: '8' })]],
+    ['another network’s', [record({ network: 'testnet' })]],
+    ['another escrow’s', [record({ escrowAppId: '1' })]],
+  ])('says a grant’s number when this device has %s', async (_name, records) => {
+    m.owned = [ownedGrant()]
+    m.records = records
+    expect(await gate()).toMatchObject({
+      message:
+        'Before you move, switch off grant 7 and get back what is in it. Your new account won’t be able to.',
+    })
+  })
+
+  it('says the user’s own name for a grant of theirs, or its number without one', async () => {
+    const named = (over = {}) => ({
+      network: 'mainnet',
+      escrowAppId: '3628061142',
+      grantId: '7',
+      name: 'Nightly CI',
+      ...over,
+    })
+    m.owned = [ownedGrant(), ownedGrant({ id: 8n }), ownedGrant({ id: 9n })]
+    m.names = [
+      named(),
+      named({ grantId: '8', name: '' }),
+      named({ grantId: '9', network: 'testnet' }),
+    ]
+    expect(await gate()).toMatchObject({
+      message:
+        'Before you move, switch off “Nightly CI”, grant 8 and grant 9 and get back what is in them. Your new account won’t be able to.',
+    })
+    // App accounts lists it by the site.
+    m.owned = [ownedGrant()]
+    m.records = [record()]
+    expect(await gate()).toMatchObject({ message: expect.stringContaining('off a.example and') })
+  })
+
+  it('names a site once that has a grant and an old account', async () => {
+    m.owned = [ownedGrant()]
+    m.records = [record()]
+    m.apps = [app('https://a.example', CARD_A), app('https://b.example', CARD_B)]
+    m.rows.set(CARD_A, 'live').set(CARD_B, 'live')
+    expect(await gate()).toMatchObject({
+      message:
+        'Before you move, switch off a.example and b.example and get back what is in them. Your new account won’t be able to.',
+    })
+  })
+
+  it('holds the move, with a retry, when they cannot be read', async () => {
+    m.readOwner.mockRejectedValue(new Error('algod down'))
+    expect(await gate()).toMatchObject({ kind: 'unreadable', retryable: true })
+  })
+
+  it('opens the device’s list with the aux codec at /migrate', async () => {
+    m.owned = [ownedGrant()]
+    m.records = [record()]
+    expect(await gate(client({ primary: null }), 'auxiliary')).toMatchObject({
+      kind: 'blocked',
+      message: expect.stringContaining('switch off a.example'),
+      action: null,
+    })
+    expect(m.connectCodecs).not.toHaveBeenCalled()
   })
 })
 
@@ -291,7 +407,7 @@ describe('checkConnectMoveGate: what cannot be read', () => {
     expect(await gate()).toEqual({
       kind: 'unreadable',
       message:
-        'Couldn’t check the apps this account connected, so the move can’t start yet. Try again.',
+        'Couldn’t check this account’s apps and grants, so the move can’t start yet. Try again.',
       retryable: true,
     })
   })
@@ -299,7 +415,11 @@ describe('checkConnectMoveGate: what cannot be read', () => {
   it('names the apps known to hold the move even beside a row it could not read', async () => {
     m.apps = [app('https://a.example', CARD_A), app('https://b.example', CARD_B)]
     m.rows.set(CARD_A, 'live').set(CARD_B, new Error('algod down'))
-    expect(await gate()).toMatchObject({ kind: 'blocked', apps: [{ origin: 'https://a.example' }] })
+    expect(await gate()).toMatchObject({
+      kind: 'blocked',
+      message:
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to.',
+    })
   })
 
   // A failure that is not the worker's refusal leaves the card unknown: it
@@ -314,7 +434,7 @@ describe('checkConnectMoveGate: what cannot be read', () => {
     expect(await gate(client({ failCard: CARD_B, keysError: error }))).toEqual({
       kind: 'unreadable',
       message:
-        'Couldn’t check the apps this account connected, so the move can’t start yet. Try again.',
+        'Couldn’t check this account’s apps and grants, so the move can’t start yet. Try again.',
       retryable: true,
     })
     expect(m.readRow).toHaveBeenCalledTimes(1)
@@ -332,7 +452,7 @@ describe('checkConnectMoveGate: what cannot be read', () => {
   })
 
   it('holds the move when the device list cannot be read', async () => {
-    m.listConnectApps.mockRejectedValue(new Error('idb'))
+    m.listConnected.mockRejectedValue(new Error('idb'))
     expect(await gate()).toMatchObject({ kind: 'unreadable', retryable: true })
   })
 
@@ -365,9 +485,8 @@ describe('checkConnectMoveGate for a passkey that now pays on Solana', () => {
     m.rows.set(CARD_A, 'live')
     expect(await gate()).toEqual({
       kind: 'blocked',
-      apps: [{ origin: 'https://a.example' }],
       message:
-        'Before you move, switch off a.example and get back what is in its account. Your new account won’t be able to. Switch this passkey back to paying on Algorand in Settings → Account first, then switch the apps off in Settings → App accounts.',
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to. Switch this passkey back to paying on Algorand in Settings → Account first, then do it in Settings → App accounts.',
       action: null,
     })
     expect(m.railAskedFor).toContain('credA')
@@ -379,7 +498,7 @@ describe('checkConnectMoveGate for a passkey that now pays on Solana', () => {
     m.rows.set(CARD_A, 'live')
     expect(await gate(client({ primary: null }), 'auxiliary')).toMatchObject({
       message:
-        'Before you move, switch off a.example and get back what is in its account. Your new account won’t be able to. Sign back in to this account, switch it back to paying on Algorand in Settings → Account, then switch the apps off in Settings → App accounts.',
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to. Sign back in to this account, switch it back to paying on Algorand in Settings → Account, then do it in Settings → App accounts.',
       action: null,
     })
   })
@@ -408,9 +527,8 @@ describe('checkConnectMoveGate from /migrate (the auxiliary slot)', () => {
     m.rows.set(CARD_A, 'live')
     expect(await gate(client({ primary: null }), 'auxiliary')).toEqual({
       kind: 'blocked',
-      apps: [{ origin: 'https://a.example' }],
       message:
-        'Before you move, switch off a.example and get back what is in its account. Your new account won’t be able to. Sign back in to this account, open Settings → App accounts, and do it there.',
+        'Before you move, switch off a.example and get back what is in it. Your new account won’t be able to. Sign back in to this account, open Settings → App accounts, and do it there.',
       action: null,
     })
   })

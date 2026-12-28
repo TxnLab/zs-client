@@ -13,10 +13,8 @@ import { cn } from '@/lib/utils'
 import { SORT_LATENCY, SORT_PRICE, SORT_THROUGHPUT } from '@txnlab/zs-proto/selection'
 
 import type { RoutableNode } from '../../algorand/operators'
-import { abbreviateAddress } from '../../lib/address'
 import { type CatalogRow, useOperatorCatalog } from '../../operators/catalog'
-import { OperatorAvatar } from '../../operators/operator-avatar'
-import { NfdNameLink } from '../../operators/operator-nfd-label'
+import { OperatorRow } from '../../operators/operator-row'
 import {
   REQUIRE_TEE_SETTING_LABEL,
   type RoutingSort,
@@ -33,7 +31,6 @@ import {
   useOnlyFavorites,
   useRoutingSort,
 } from '../../operators/routing-prefs'
-import { useOperatorNfd } from '../../operators/use-operator-nfd'
 import { Fieldset, SettingRow } from './setting-row'
 
 // "Balanced" is the empty-string sort (today's combined first-token ordering),
@@ -60,12 +57,9 @@ function dedupeOperators(rows: CatalogRow[]): RoutableNode[] {
   return [...byId.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
-// One operator row in the favorites list — avatar + NFD name, profile-linked
-// (falling back to the abbreviated owner address) + a star toggle. Mirrors the
+// One operator in the favorites list, with a star toggle. Mirrors the
 // model-picker detail star (model-detail.tsx) so the two favourite affordances
-// read the same. Unlike the picker's inline labels this keeps the silhouette
-// for an avatar-less NFD: it's a vertical list, so a missing avatar would
-// otherwise pull the whole row's text out of alignment.
+// read the same.
 function OperatorFavoriteRow({
   operator,
   favorited,
@@ -75,35 +69,30 @@ function OperatorFavoriteRow({
   favorited: boolean
   onToggle: () => void
 }) {
-  const nfd = useOperatorNfd(operator.nfdAppId, operator.ownerAddr)
-  const name = nfd.data?.name ?? abbreviateAddress(operator.ownerAddr)
   return (
-    <div className="flex items-center justify-between gap-3">
-      <div className="flex min-w-0 items-center gap-2.5">
-        <OperatorAvatar nfd={nfd.data} size={28} />
-        <NfdNameLink
-          nfd={nfd.data}
-          fallback={name}
-          className="truncate text-sm text-foreground"
-          testId="settings-routing-favorite-name"
-        />
-      </div>
-      <button
-        type="button"
-        aria-pressed={favorited}
-        aria-label={`${favorited ? 'Unfavorite' : 'Favorite'} ${name}`}
-        data-testid="settings-routing-favorite-toggle"
-        data-operator-id={operator.id.toString()}
-        data-favorited={favorited ? 'true' : 'false'}
-        onClick={onToggle}
-        className={cn(
-          'inline-flex size-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-          favorited ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
-        )}
-      >
-        <Star className={cn('size-4', favorited && 'fill-current')} aria-hidden="true" />
-      </button>
-    </div>
+    <OperatorRow
+      nfdAppId={operator.nfdAppId}
+      ownerAddr={operator.ownerAddr}
+      nameTestId="settings-routing-favorite-name"
+    >
+      {(name) => (
+        <button
+          type="button"
+          aria-pressed={favorited}
+          aria-label={`${favorited ? 'Unfavorite' : 'Favorite'} ${name}`}
+          data-testid="settings-routing-favorite-toggle"
+          data-operator-id={operator.id.toString()}
+          data-favorited={favorited ? 'true' : 'false'}
+          onClick={onToggle}
+          className={cn(
+            'inline-flex size-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-foreground/5 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            favorited ? 'text-primary' : 'text-muted-foreground hover:text-foreground',
+          )}
+        >
+          <Star className={cn('size-4', favorited && 'fill-current')} aria-hidden="true" />
+        </button>
+      )}
+    </OperatorRow>
   )
 }
 

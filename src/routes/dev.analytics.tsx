@@ -91,6 +91,7 @@ import { medianNodeDecodeTokensPerSec } from '../operators/earnings-estimator'
 import { OperatorAvatar } from '../operators/operator-avatar'
 import { NfdNameLink } from '../operators/operator-nfd-label'
 import { OperatorNfdHoverCard } from '../operators/operator-nfd-hover-card'
+import { useAllowStaging } from '../operators/routing-prefs'
 import { useOperatorNfd } from '../operators/use-operator-nfd'
 import { ModelFamilyGlyph } from '../chat/model-family-icon'
 
@@ -210,7 +211,9 @@ interface ModelView {
 // formatted model list. Reachability lets the row show an honest "couldn't
 // reach / advertises nothing" state instead of a blank.
 interface NodeModelsView {
-  reachability: Reachability
+  // `staging`: a staging node the user hasn't allowed. Discovery never tries
+  // one, so its reachability would read as probing for good.
+  reachability: Reachability | 'staging'
   models: ModelView[]
 }
 
@@ -273,7 +276,10 @@ function toModelView(id: string, info: ModelInfo | undefined): ModelView {
 //   - nodeModels: "operatorId/nodeId" → that node's reachability + model list.
 // Both keyed off the catalog's `RoutableNode` ids (bigint), stringified so the
 // keys are plain (no bigint in the Map, keeping it dev-serialization-safe).
-function buildCatalogViews(rows: CatalogRow[]): {
+function buildCatalogViews(
+  rows: CatalogRow[],
+  allowStaging: boolean,
+): {
   operatorModels: Map<string, ModelView[]>
   nodeModels: Map<string, NodeModelsView>
 } {
@@ -286,7 +292,11 @@ function buildCatalogViews(rows: CatalogRow[]): {
     const nodeKey = `${row.operator.id}/${row.operator.nodeId}`
 
     const nodeViews = row.models.map((id) => toModelView(id, row.modelInfos.get(id)))
-    nodeModels.set(nodeKey, { reachability: row.reachability, models: nodeViews })
+    const heldOut = !allowStaging && (row.operator.staging ?? 0) !== 0
+    nodeModels.set(nodeKey, {
+      reachability: heldOut ? 'staging' : row.reachability,
+      models: nodeViews,
+    })
 
     let seen = operatorSeen.get(opKey)
     let acc = operatorModels.get(opKey)
@@ -369,9 +379,10 @@ function AnalyticsPage() {
   // than hand-rolled so this surface inherits that posture. Unreachable nodes
   // surface an honest reachability state, never a silent blank.
   const catalog = useOperatorCatalog()
+  const allowStaging = useAllowStaging()
   const { operatorModels, nodeModels } = useMemo(
-    () => buildCatalogViews(catalog.rows),
-    [catalog.rows],
+    () => buildCatalogViews(catalog.rows, allowStaging),
+    [catalog.rows, allowStaging],
   )
 
   const entries: OperatorContractEntry[] = query.data ?? []
@@ -1751,6 +1762,9 @@ function NodeModels({ models }: { models: NodeModelsView | undefined }) {
   let note: string | null = null
   if (models.models.length === 0) {
     switch (models.reachability) {
+      case 'staging':
+        note = 'Staging node: its models aren’t checked unless you allow staging nodes in Settings.'
+        break
       case 'probing':
         note = 'Probing models…'
         break

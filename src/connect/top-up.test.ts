@@ -1,15 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 
-import algosdk from 'algosdk'
 import ts from 'typescript'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import { FIXED_MIN_USDC_RESERVE_MICROUSDC } from '../funding/convert'
-import type { AccountSnapshot } from './chain'
-import type { CardFundingPlan } from './fund-plan'
+import { ownedGrant, testAddress, type OwnedGrantOverrides } from '../test/grants'
+import type { GrantFundingPlan } from './grant-plan'
+import type { StartTopUpArgs } from './grant-runs'
 import {
-  PinnedCardError,
+  PinnedGrantError,
   SwapFailedError,
   type FundCeiling,
   type FundDeps,
@@ -18,29 +18,15 @@ import {
 } from './fund'
 import { ConnectLockError } from './op-lock'
 import { convertedBeforeThrow, runTopUp, type RunTopUpArgs } from './top-up'
-import type { StartTopUpArgs, TopUpClient } from './top-up-store'
 
-const MAIN = algosdk.encodeAddress(new Uint8Array(32).fill(1))
-const CARD = algosdk.encodeAddress(new Uint8Array(32).fill(55))
 const ORIGIN = 'https://app.example.com'
 const ROUND = 50_000n
 
-const card: AccountSnapshot = {
-  address: CARD,
-  balance: 481_000n,
-  minBalance: 471_000n,
-  authAddress: null,
-  usdc: 250_000n,
-  escrowOptedIn: true,
-  round: ROUND,
-}
-
-function snapshot(mainBalance = 3_000_000n): FundSnapshot {
+function snapshot(mainBalance = 3_000_000n, grant: OwnedGrantOverrides = {}): FundSnapshot {
   return {
     network: 'mainnet',
-    generation: 1,
     main: {
-      address: MAIN,
+      address: testAddress(1),
       balance: mainBalance,
       minBalance: 471_000n,
       authAddress: null,
@@ -48,17 +34,16 @@ function snapshot(mainBalance = 3_000_000n): FundSnapshot {
       escrowOptedIn: true,
       round: ROUND,
     },
-    card,
-    cardClass: 'live',
-    deposit: { algoBalance: 483_700n, openTickets: 0n },
+    grant: { id: '7', agent: testAddress(55), held: ownedGrant(grant) },
+    lease: new Uint8Array(32).fill(8),
     ticketMbr: 115_300n,
-    quotaDue: 0n,
     minFee: 1_000n,
     algoUsdPrice: null,
+    stuck: [],
   }
 }
 
-const CEILING: FundCeiling = { algoFromMain: 2_000n, usdcToCard: 50_000n, swapUsdc: 0n }
+const CEILING: FundCeiling = { algoFromMain: 3_000n, usdcToGrant: 50_000n, swapUsdc: 0n }
 
 // `reads`: what each read answers, the last one again for any after it.
 function harness(over: Partial<Omit<FundDeps, 'onStage'>> = {}, reads = [snapshot()]) {
@@ -84,6 +69,7 @@ function harness(over: Partial<Omit<FundDeps, 'onStage'>> = {}, reads = [snapsho
     send: vi.fn(async () => {
       inLock('send')
     }),
+    refundStuck: vi.fn(async () => {}),
     pause: vi.fn(async () => {}),
     ...over,
   } satisfies Omit<FundDeps, 'onStage'>
@@ -140,6 +126,17 @@ describe('runTopUp, before the lock', () => {
     expect(fund.send).not.toHaveBeenCalled()
   })
 
+  // The list says which sites may connect; a grant of the user's own has none.
+  it('asks the origin list nothing about a grant of the user’s own', async () => {
+    const { withLock, args } = harness()
+    const own = { origin: null, policy: { kind: 'none' as const } }
+    expect(await runTopUp(args(own))).toMatchObject({ kind: 'added' })
+    expect(withLock).toHaveBeenCalledTimes(1)
+    expect(await runTopUp(args({ ...own, rail: 'solana' }))).toMatchObject({
+      reason: 'not-algorand',
+    })
+  })
+
   it('judges the origin for the row’s network', async () => {
     const { withLock, args } = harness()
     const local = { origin: 'http://localhost:5173', policy: { kind: 'any' as const } }
@@ -185,11 +182,11 @@ describe('runTopUp, under the lock', () => {
     expect(onStage.mock.calls.map((c) => c[0])).toEqual(['checking', 'funding'])
   })
 
-  it.each<PinRefusal>(['network', 'switched-off', 'other-card', 'held', 'foreign', 'closed'])(
+  it.each<PinRefusal>(['network', 'switched-off'])(
     'turns a pinned read’s %s into a refusal, with nothing sent',
     async (reason) => {
       const { fund, args } = harness({
-        readSnapshot: vi.fn(async () => Promise.reject(new PinnedCardError(reason))),
+        readSnapshot: vi.fn(async () => Promise.reject(new PinnedGrantError(reason))),
       })
       expect(await runTopUp(args())).toEqual({ kind: 'refused', reason, converted: false })
       expect(fund.record).not.toHaveBeenCalled()
@@ -203,7 +200,7 @@ describe('runTopUp, under the lock', () => {
       readSnapshot: vi.fn(async () => {
         reads += 1
         if (reads === 1) return snapshot(501_000n)
-        throw new PinnedCardError('switched-off')
+        throw new PinnedGrantError('switched-off')
       }),
     })
     const out = await runTopUp(args({ ceiling: { ...CEILING, swapUsdc: 152_255n } }))
@@ -214,7 +211,7 @@ describe('runTopUp, under the lock', () => {
 
   it('returns the engine’s refusals', async () => {
     const { args } = harness()
-    expect(await runTopUp(args({ ceiling: { ...CEILING, algoFromMain: 1_999n } }))).toEqual({
+    expect(await runTopUp(args({ ceiling: { ...CEILING, algoFromMain: 2_999n } }))).toEqual({
       kind: 'refused',
       reason: 'costs-more',
       converted: false,
@@ -228,39 +225,30 @@ describe('runTopUp, under the lock', () => {
   })
 })
 
-// The pool a card funded for two slots holds, its quota box paid for: the
-// planner asks for two more slots on its next top-up, and the dialog's
-// ceiling must have shown that ALGO for the top-up to go through.
-describe('runTopUp, a card funded for two slots', () => {
-  const twoSlots = (): FundSnapshot => ({
-    ...snapshot(),
-    deposit: { algoBalance: 2n * 115_300n, openTickets: 0n },
-  })
+// A grant whose deposit has room for two tickets: the planner asks for the
+// other two slots on its next top-up, and the dialog's ceiling must have shown
+// that ALGO for the top-up to go through.
+describe('runTopUp, a grant set up for two tickets', () => {
+  const twoSlots = () => snapshot(3_000_000n, { algoBalance: 2n * 115_300n })
 
   it('adds the USDC and the two slots’ ALGO when the ceiling shown includes it', async () => {
-    const sent: CardFundingPlan[] = []
+    const sent: GrantFundingPlan[] = []
     const { fund, args } = harness(
       {
-        send: vi.fn(async (plan: CardFundingPlan) => {
+        send: vi.fn(async (plan: GrantFundingPlan) => {
           sent.push(plan)
         }),
       },
       [twoSlots()],
     )
-    // 230,600 to the card and four fees: the pay-card, the pool's two, the USDC.
-    const ceiling: FundCeiling = { algoFromMain: 234_600n, usdcToCard: 50_000n, swapUsdc: 0n }
+    const ceiling: FundCeiling = { algoFromMain: 233_600n, usdcToGrant: 50_000n, swapUsdc: 0n }
     expect(await runTopUp(args({ ceiling }))).toEqual({
       kind: 'added',
       usdc: 50_000n,
       converted: false,
     })
     expect(fund.send).toHaveBeenCalledTimes(1)
-    expect(sent[0].legs).toEqual([
-      { kind: 'pay-card', amount: 230_600n },
-      { kind: 'pool-deposit', amount: 230_600n, optIn: false },
-      { kind: 'send-usdc', amount: 50_000n },
-    ])
-    expect(sent[0].algoFromMain).toBe(234_600n)
+    expect(sent[0]).toMatchObject({ deposit: 230_600n, usdcFromMain: 50_000n, creates: false })
   })
 
   it('refuses as costing more, with nothing signed or sent, when the ceiling shown is fees only', async () => {
@@ -284,11 +272,11 @@ describe('convertedBeforeThrow', () => {
   })
 })
 
-// The popup hands a card's key to the app. A top-up hands nothing out: none
+// The popup hands a grant's key to the site. A top-up hands nothing out: none
 // of its files may reach the popup's approval or handoff, or name the call
 // that derives the key.
 describe('what a top-up can reach', () => {
-  const files = ['top-up.ts', 'top-up-store.ts', 'top-up-copy.ts']
+  const files = ['top-up.ts', 'grant-runs.ts', 'top-up-copy.ts']
   const source = (file: string) => readFileSync(resolve(__dirname, file), 'utf8')
 
   // Everything the Settings section loads, through any chain of static
@@ -347,23 +335,26 @@ describe('what a top-up can reach', () => {
     expect(closure).not.toContain(resolve(__dirname, 'handoff.ts'))
   })
 
-  it.each(files)('%s never names connectSeed', (file) => {
-    expect(source(file)).not.toContain('connectSeed')
+  // The names a source check below looks for, so a rename cannot blind it.
+  it('looks for the calls the popup really makes', () => {
+    expect(source('approve.ts')).toContain('connectGrantSeed')
+    expect(source('approve.ts')).toContain('assertUserVerification')
   })
 
-  // The dialog and the section that opens it sit one directory down.
-  it.each(['ui/top-up-dialog.tsx', 'ui/app-accounts-section.tsx'])(
-    '%s names neither connectSeed nor a passkey prompt',
+  it.each(files)('%s never names connectGrantSeed', (file) => {
+    expect(source(file)).not.toContain('connectGrantSeed')
+  })
+
+  // The dialog and the list that opens it sit one directory down.
+  it.each(['ui/top-up-dialog.tsx', 'ui/grant-list.tsx', 'ui/app-accounts-section.tsx'])(
+    '%s names neither connectGrantSeed nor a passkey prompt',
     (file) => {
-      expect(source(file)).not.toContain('connectSeed')
+      expect(source(file)).not.toContain('connectGrantSeed')
       expect(source(file)).not.toContain('assertUserVerification')
     },
   )
 
   it('takes no client that can hand out a key', () => {
-    expectTypeOf<TopUpClient>().not.toHaveProperty('connectSeed')
-    // What startTopUp is handed, should its client type ever be widened apart
-    // from TopUpClient's.
-    expectTypeOf<StartTopUpArgs['client']>().not.toHaveProperty('connectSeed')
+    expectTypeOf<StartTopUpArgs['client']>().not.toHaveProperty('connectGrantSeed')
   })
 })

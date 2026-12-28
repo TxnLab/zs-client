@@ -86,6 +86,7 @@ const {
   subscribeDiscovery,
 } = await import('./discovery.ts')
 const { PRIVACY_CHANGE_EVENT, setPrivacyEnabled } = await import('./privacy-config.ts')
+const { ALLOW_STAGING_STORAGE_KEY, setAllowStaging } = await import('./routing-prefs.ts')
 const { setAlgodEndpointOverride } = await import('../algorand/algod-endpoint-pref.ts')
 const { setRail } = await import('../rail/rail.ts')
 const { setActiveCredentialId } = await import('../auth/active-credential.ts')
@@ -198,6 +199,21 @@ describe('building', () => {
     setPrivacyEnabled(true)
     start()
     expect(sources()[0].opts.privacy).toBe('relay_required')
+  })
+
+  // The SDK sends a staging node nothing unless its source and its registry
+  // are both told to.
+  it('leaves staging nodes alone unless the user allows them', () => {
+    const { registry, source } = start()
+    expect(source.opts.allowStaging).toBe(false)
+    expect(registry.opts.allowStaging).toBe(false)
+  })
+
+  it('has the source and the registry both take staging nodes when allowed', () => {
+    setAllowStaging(true)
+    const { registry, source } = start()
+    expect(source.opts.allowStaging).toBe(true)
+    expect(registry.opts.allowStaging).toBe(true)
   })
 
   // The SDK's own fetch refuses a private node; only the localnet opt-out may
@@ -391,6 +407,29 @@ describe('rebuilding on a settings change', () => {
     expect(first.stopped).toBe(1)
     expect(next.started).toBe(1)
     expect(last(sources()).opts.privacy).toBe('relay_required')
+  })
+
+  it('rebuilds when staging nodes are allowed, in this tab or another', () => {
+    start()
+    setAllowStaging(true)
+    expect(registries()).toHaveLength(2)
+    expect(last(sources()).opts.allowStaging).toBe(true)
+
+    localStorage.setItem(ALLOW_STAGING_STORAGE_KEY, '0')
+    window.dispatchEvent(new StorageEvent('storage', { key: ALLOW_STAGING_STORAGE_KEY }))
+    expect(registries()).toHaveLength(3)
+    expect(last(sources()).opts.allowStaging).toBe(false)
+  })
+
+  // The setting is kept per passkey, so the one that unlocks may differ from
+  // what discovery started with before login.
+  it('rebuilds when a passkey that allows staging nodes unlocks', () => {
+    setAllowStaging(true, 'cred-a')
+    start()
+    expect(last(sources()).opts.allowStaging).toBe(false)
+    setActiveCredentialId('cred-a')
+    expect(registries()).toHaveLength(2)
+    expect(last(sources()).opts.allowStaging).toBe(true)
   })
 
   it('does not rebuild when nothing it was built from changed', () => {

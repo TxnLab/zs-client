@@ -96,17 +96,22 @@ describe('worker-protocol connectKeys', () => {
     expect(card).not.toEqual(tombstone)
   })
 
-  // The seed is derived for both requests; the worker's copy must not outlive
-  // either reply.
-  it.each(['connectKeys', 'connectSeed'] as const)(
-    'wipes its copy of the seed after %s',
-    async (type) => {
-      await loadPrimary()
-      await send({ type, origin: ORIGIN, generation: 0 })
-      expect(derivedSeeds).toHaveLength(1)
-      expect(derivedSeeds[0].every((b) => b === 0)).toBe(true)
-    },
-  )
+  it('wipes its copy of the seed', async () => {
+    await loadPrimary()
+    await send({ type: 'connectKeys', origin: ORIGIN, generation: 0 })
+    expect(derivedSeeds).toHaveLength(1)
+    expect(derivedSeeds[0].every((b) => b === 0)).toBe(true)
+  })
+
+  // Listing an app's old account and revoking it must outlive its listing.
+  it('answers for an origin the build does not list, as connectSign does', async () => {
+    await loadPrimary()
+    const at = { origin: 'https://other.example.com', generation: 0 }
+    expect(await send({ type: 'connectKeys', ...at })).toMatchObject({ type: 'connectKeys' })
+    expect(
+      await send({ type: 'connectSign', ...at, key: 'card', message: [0x54, 0x58, 1] }),
+    ).toMatchObject({ type: 'connectSign' })
+  })
 
   it('carries no seed', async () => {
     await loadPrimary()
@@ -137,7 +142,8 @@ describe('worker-protocol Connect requests without VITE_ZS_CONNECT=1', () => {
     await loadPrimary()
     vi.stubEnv('VITE_ZS_CONNECT', flag)
     for (const req of [
-      { type: 'connectSeed', origin: ORIGIN, generation: 0 },
+      { type: 'connectGrantSeed', origin: ORIGIN, grantId: '7' },
+      { type: 'connectGrantKeys', origin: ORIGIN, grantIds: ['7'] },
       { type: 'connectKeys', origin: ORIGIN, generation: 0 },
       { type: 'connectSign', origin: ORIGIN, generation: 0, key: 'card', message: [0x54, 0x58, 1] },
     ] satisfies VaultRequest[]) {
@@ -149,7 +155,7 @@ describe('worker-protocol Connect requests without VITE_ZS_CONNECT=1', () => {
       await new Promise((r) => setTimeout(r, 20))
       const answers = port.messages.slice(before)
       expect(answers).toEqual([reply])
-      for (const key of ['seed', 'publicKey', 'card', 'tombstone', 'signature']) {
+      for (const key of ['seed', 'publicKey', 'keys', 'card', 'tombstone', 'signature']) {
         expect(answers.some((m) => key in m)).toBe(false)
       }
     }

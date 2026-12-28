@@ -1,18 +1,22 @@
-import algosdk from 'algosdk'
+import type { OwnedGrantTicket } from '@txnlab/zerosignal'
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 
 import type { Network } from '../algorand/algod'
 import { FIXED_MIN_USDC_RESERVE_MICROUSDC } from '../funding/convert'
+import { ownedGrant, testAddress, type OwnedGrantOverrides } from '../test/grants'
 import type { AccountSnapshot } from './chain'
-import type { CardFundingPlan } from './fund-plan'
-import { GenerationWalkError } from './generation'
+import type { GrantFundingPlan } from './grant-plan'
 import {
   AccountChangedError,
   AfterSwapReadError,
-  PinnedCardError,
+  CREATE_ATTEMPTS,
+  CREATE_RETRY_PAUSE_MS,
+  OTHER_OPERATORS,
+  PinnedGrantError,
   SwapFailedError,
   SWAP_SETTLE_PAUSE_MS,
   SWAP_SETTLE_READS,
+  ceilingOf,
   deriveFunding,
   paddedSwapAlgo,
   priceFunding,
@@ -26,39 +30,21 @@ import {
   type FundDeps,
   type FundSnapshot,
 } from './fund'
+import { GroupExpiredError, GroupRejectedError, GroupUndecidedError } from './send-group'
 import type { SwapRef, SwapVerdict } from './swap-watch'
 
-const MAIN = algosdk.encodeAddress(new Uint8Array(32).fill(1))
-const CARD = algosdk.encodeAddress(new Uint8Array(32).fill(55))
-const OTHER = algosdk.encodeAddress(new Uint8Array(32).fill(2))
+const MAIN = testAddress(1)
+const OTHER = testAddress(2)
+const AGENT = testAddress(55)
+const OPS = [3n, 9n]
 
 const RESERVE = FIXED_MIN_USDC_RESERVE_MICROUSDC
 const MAIN_MBR = 471_000n
-// A new card's whole group: 964,700 to the card and five fees.
-const NEW_CARD_ALGO = 969_700n
+// A new grant's whole group: 606,200 into the escrow and five fees.
+const NEW_GRANT_ALGO = 611_200n
 // The round every read is at, unless a test says otherwise, and the round a
 // swap reports confirming in.
 const ROUND = 50_000n
-
-const NEW_CARD: AccountSnapshot = {
-  address: CARD,
-  balance: 0n,
-  minBalance: 100_000n,
-  authAddress: null,
-  usdc: null,
-  escrowOptedIn: false,
-  round: ROUND,
-}
-const SET_UP_CARD: AccountSnapshot = {
-  address: CARD,
-  balance: 481_000n,
-  minBalance: 471_000n,
-  authAddress: null,
-  usdc: 250_000n,
-  escrowOptedIn: true,
-  round: ROUND,
-}
-const FULL_POOL = { algoBalance: 483_700n, openTickets: 0n }
 
 function main(over: Partial<AccountSnapshot> = {}): AccountSnapshot {
   return {
@@ -76,61 +62,77 @@ function main(over: Partial<AccountSnapshot> = {}): AccountSnapshot {
 function snapshot(over: Partial<FundSnapshot> = {}): FundSnapshot {
   return {
     network: 'mainnet',
-    generation: 0,
     main: main(),
-    card: NEW_CARD,
-    cardClass: 'empty',
-    deposit: { algoBalance: 0n, openTickets: 0n },
+    grant: { id: '12', agent: AGENT, held: null },
+    lease: new Uint8Array(32).fill(8),
     ticketMbr: 115_300n,
-    quotaDue: 22_500n,
     minFee: 1_000n,
     algoUsdPrice: null,
+    stuck: [],
     ...over,
   }
 }
 
-const setUp = (over: Partial<FundSnapshot> = {}) =>
-  snapshot({ card: SET_UP_CARD, cardClass: 'live', deposit: FULL_POOL, quotaDue: 0n, ...over })
+const heldGrant = (over: OwnedGrantOverrides = {}) => ({
+  id: '7',
+  agent: AGENT,
+  held: ownedGrant(over),
+})
+/** A site whose grant holds $0.25 and has everything else it needs. */
+const setUp = (over: Partial<FundSnapshot> = {}) => snapshot({ grant: heldGrant(), ...over })
+
+const stuck = (n: number) => Array.from({ length: n }, () => ({}) as OwnedGrantTicket)
 
 describe('deriveFunding, whether the account must buy ALGO first', () => {
   // Paying for the group must not leave the account under the level the
   // autoswap refills at (0.5 ALGO), or the chat tab spends the USDC reserve
   // on that refill a moment later.
   it.each([
-    ['one below', 500_000n + NEW_CARD_ALGO - 1n, true],
-    ['at', 500_000n + NEW_CARD_ALGO, false],
-    ['one above', 500_000n + NEW_CARD_ALGO + 1n, false],
+    ['one below', 500_000n + NEW_GRANT_ALGO - 1n, true],
+    ['at', 500_000n + NEW_GRANT_ALGO, false],
+    ['one above', 500_000n + NEW_GRANT_ALGO + 1n, false],
   ])('with a balance %s what keeps it at the refill level, swap is %s', (_n, balance, swaps) => {
-    const f = deriveFunding(snapshot({ main: main({ balance }) }), 250_000n)
-    expect(f.plan.algoFromMain).toBe(NEW_CARD_ALGO)
+    const f = deriveFunding(snapshot({ main: main({ balance }) }), 250_000n, OPS)
+    expect(f.algoFromMain).toBe(NEW_GRANT_ALGO)
     expect(f.swapAlgo > 0n).toBe(swaps)
   })
 
   it('sizes the swap as the refill would be: to 1 ALGO, with the group’s ALGO on top', () => {
-    const f = deriveFunding(snapshot({ main: main({ balance: 1_000_000n }) }), 250_000n)
-    expect(f.swapAlgo).toBe(NEW_CARD_ALGO)
-    const low = deriveFunding(snapshot({ main: main({ balance: 600_000n }) }), 250_000n)
-    expect(low.swapAlgo).toBe(1_000_000n + NEW_CARD_ALGO - 600_000n)
+    const f = deriveFunding(snapshot({ main: main({ balance: 1_000_000n }) }), 250_000n, OPS)
+    expect(f.swapAlgo).toBe(NEW_GRANT_ALGO)
+    const low = deriveFunding(snapshot({ main: main({ balance: 600_000n }) }), 250_000n, OPS)
+    expect(low.swapAlgo).toBe(1_000_000n + NEW_GRANT_ALGO - 600_000n)
   })
 
-  // A two-fee top-up from an account sitting just above the refill level
-  // must not become a swap for a few thousand µALGO.
+  // A top-up from an account sitting just above the refill level must not
+  // become a swap for a few thousand µALGO.
   it('never sizes a swap smaller than the refill itself', () => {
-    const f = deriveFunding(setUp({ main: main({ balance: 501_000n }) }), 500_000n)
-    expect(f.plan.algoFromMain).toBe(2_000n)
-    expect(f.swapAlgo).toBe(1_000_000n + 2_000n - 501_000n)
+    const f = deriveFunding(setUp({ main: main({ balance: 501_000n }) }), 500_000n, OPS)
+    expect(f.algoFromMain).toBe(3_000n)
+    expect(f.swapAlgo).toBe(1_000_000n + 3_000n - 501_000n)
   })
 
   it('keeps an account with a high minimum balance above that minimum', () => {
     const heavy = main({ balance: 2_000_000n, minBalance: 1_500_000n })
-    const f = deriveFunding(snapshot({ main: heavy }), 250_000n)
-    expect(f.swapAlgo).toBe(1_500_000n + NEW_CARD_ALGO - 2_000_000n)
+    const f = deriveFunding(snapshot({ main: heavy }), 250_000n, OPS)
+    expect(f.swapAlgo).toBe(1_500_000n + NEW_GRANT_ALGO - 2_000_000n)
   })
 
-  it('asks for no swap when no ALGO leaves the account', () => {
-    const f = deriveFunding(setUp({ main: main({ balance: MAIN_MBR }) }), 250_000n)
-    expect(f.plan.legs).toEqual([])
+  it('asks for no swap when the grant lacks nothing', () => {
+    const f = deriveFunding(setUp({ main: main({ balance: MAIN_MBR }) }), 250_000n, OPS)
+    expect(f.plan.calls).toEqual([])
     expect(f.swapAlgo).toBe(0n)
+  })
+
+  it('counts a fee for each stuck request, and buys no ALGO for those alone', () => {
+    const f = deriveFunding(snapshot({ stuck: stuck(2) }), 250_000n, OPS)
+    expect(f.algoFromMain).toBe(NEW_GRANT_ALGO + 2_000n)
+    expect(f.swapAlgo).toBe(NEW_GRANT_ALGO + 2_000n)
+    const alone = setUp({ main: main({ balance: MAIN_MBR }), stuck: stuck(2) })
+    expect(deriveFunding(alone, 250_000n, OPS)).toMatchObject({
+      algoFromMain: 2_000n,
+      swapAlgo: 0n,
+    })
   })
 })
 
@@ -169,27 +171,38 @@ describe('swap arithmetic', () => {
 describe('priceFunding', () => {
   const RATE = 200_000n // µUSDC per ALGO
 
-  it('prices a new card: the setup swap, the allowance, and what is left to give', () => {
-    const p = priceFunding(snapshot(), RATE, 250_000n)
-    expect(p.swapAlgo).toBe(NEW_CARD_ALGO)
-    expect(p.swapUsdc).toBe(199_759n)
-    expect(p.usdcFromMain).toBe(250_000n + 199_759n)
+  it('prices a new grant: the setup swap, the allowance, and what is left to give', () => {
+    const p = priceFunding(snapshot(), RATE, 250_000n, OPS)
+    expect(p.swapAlgo).toBe(NEW_GRANT_ALGO)
+    expect(p.swapUsdc).toBe(125_908n)
+    expect(p.usdcFromMain).toBe(250_000n + 125_908n)
     // Room is left for a swap 5% dearer than the one shown.
-    expect(p.maxTargetUsdc).toBe(1_000_000n - 209_746n)
-    expect(p.swapAlgoBought).toBe(998_791n)
-    expect(p.algoChange).toBe(998_791n - NEW_CARD_ALGO)
+    expect(p.maxTargetUsdc).toBe(1_000_000n - 132_203n)
+    expect(p.swapAlgoBought).toBe(629_536n)
+    expect(p.algoChange).toBe(629_536n - NEW_GRANT_ALGO)
     expect(p.refusal).toBeNull()
   })
 
   it('offers a maximum that Approve accepts and one more that it refuses', () => {
     const s = snapshot()
-    const max = priceFunding(s, RATE, 0n).maxTargetUsdc
-    expect(priceFunding(s, RATE, max).refusal).toBeNull()
-    expect(priceFunding(s, RATE, max + 1n).refusal).toBe('over-max')
+    const max = priceFunding(s, RATE, 0n, OPS).maxTargetUsdc
+    expect(priceFunding(s, RATE, max, OPS).refusal).toBeNull()
+    expect(priceFunding(s, RATE, max + 1n, OPS).refusal).toBe('over-max')
+  })
+
+  // The page works its maximum out before the user has touched the operators:
+  // changing them adds a fee, which can be what makes a swap necessary.
+  it('keeps the maximum fundable when the operators change too', () => {
+    const s = setUp({ main: main({ balance: 503_500n }) })
+    const max = priceFunding(s, RATE, 250_000n, null).maxTargetUsdc
+    expect(priceFunding(s, RATE, 250_000n, OTHER_OPERATORS).maxTargetUsdc).toBe(max)
+    const both = priceFunding(s, RATE, max, [4n])
+    expect(both.swapUsdc).toBeGreaterThan(0n)
+    expect(both.refusal).toBeNull()
   })
 
   it('prices no swap when the account holds the ALGO', () => {
-    const p = priceFunding(snapshot({ main: main({ balance: 3_000_000n }) }), RATE, 250_000n)
+    const p = priceFunding(snapshot({ main: main({ balance: 3_000_000n }) }), RATE, 250_000n, OPS)
     expect(p.swapUsdc).toBe(0n)
     expect(p.usdcFromMain).toBe(250_000n)
     expect(p.maxTargetUsdc).toBe(1_000_000n)
@@ -198,61 +211,65 @@ describe('priceFunding', () => {
   // What the page says leaves the account has an ALGO side too: the swap is
   // sized to the autoswap's target, not to the group.
   it.each([
-    ['at the autoswap target', 1_000_000n, 969_700n, 998_791n - 969_700n],
-    ['above it, short of the group', 1_200_000n, 769_700n, 792_791n - 969_700n],
-    ['well under it', 600_000n, 1_369_700n, 1_410_791n - 969_700n],
+    ['at the autoswap target', 1_000_000n, 611_200n, 629_536n - 611_200n],
+    ['above it, short of the group', 1_100_000n, 511_200n, 526_536n - 611_200n],
+    ['well under it', 600_000n, 1_011_200n, 1_041_536n - 611_200n],
   ])('with the account %s, reports the change in its own ALGO', (_n, balance, swapAlgo, change) => {
-    const p = priceFunding(snapshot({ main: main({ balance }) }), RATE, 250_000n)
+    const p = priceFunding(snapshot({ main: main({ balance }) }), RATE, 250_000n, OPS)
     expect(p.swapAlgo).toBe(swapAlgo)
     expect(p.swapAlgoBought).toBe(paddedSwapAlgo(swapAlgo))
     expect(p.algoChange).toBe(change)
   })
 
-  it('reports the whole group as leaving when nothing is swapped', () => {
-    const p = priceFunding(snapshot({ main: main({ balance: 3_000_000n }) }), RATE, 250_000n)
+  it('reports the whole group and each refund’s fee as leaving when nothing is swapped', () => {
+    const s = snapshot({ main: main({ balance: 3_000_000n }), stuck: stuck(1) })
+    const p = priceFunding(s, RATE, 250_000n, OPS)
     expect(p.swapAlgoBought).toBe(0n)
-    expect(p.algoChange).toBe(-NEW_CARD_ALGO)
+    expect(p.algoChange).toBe(-NEW_GRANT_ALGO - 1_000n)
   })
 
-  it('counts what the card already holds toward the maximum', () => {
-    const p = priceFunding(setUp({ main: main({ balance: 3_000_000n }) }), RATE, 250_000n)
+  it('counts what the grant already holds toward the maximum', () => {
+    const p = priceFunding(setUp({ main: main({ balance: 3_000_000n }) }), RATE, 250_000n, OPS)
     expect(p.maxTargetUsdc).toBe(250_000n + 1_000_000n)
     expect(p.usdcFromMain).toBe(0n)
   })
 
-  it.each([
-    ['killed', 'card-killed'],
-    ['foreign', 'card-foreign'],
-  ] as const)('refuses a %s card', (cardClass, refusal) => {
-    expect(priceFunding(setUp({ cardClass }), RATE, 250_000n).refusal).toBe(refusal)
-  })
-
   it('says needs-algo off mainnet when the account is short', () => {
-    expect(priceFunding(snapshot({ network: 'testnet' }), null, 250_000n).refusal).toBe(
+    expect(priceFunding(snapshot({ network: 'testnet' }), null, 250_000n, OPS).refusal).toBe(
       'needs-algo',
     )
   })
 
   it('says no-usdc for an account with nothing to give', () => {
     const s = snapshot({ main: main({ balance: 3_000_000n, usdc: null }) })
-    expect(priceFunding(s, RATE, 250_000n).refusal).toBe('no-usdc')
+    expect(priceFunding(s, RATE, 250_000n, OPS).refusal).toBe('no-usdc')
   })
 
-  it('refuses nothing for a card that needs nothing, whatever the account holds', () => {
+  it('refuses nothing for a grant that needs nothing, whatever the account holds', () => {
     const s = setUp({ main: main({ balance: MAIN_MBR, usdc: null }), network: 'testnet' })
-    expect(priceFunding(s, null, 250_000n).refusal).toBeNull()
+    expect(priceFunding(s, null, 250_000n, OPS).refusal).toBeNull()
+  })
+
+  it('holds an approval to each figure it showed', () => {
+    const p = priceFunding(snapshot({ stuck: stuck(1) }), RATE, 250_000n, OPS)
+    expect(ceilingOf(p)).toEqual({
+      algoFromMain: NEW_GRANT_ALGO + 1_000n,
+      usdcToGrant: 250_000n,
+      swapUsdc: p.swapUsdc,
+    })
   })
 })
 
 // --- runFunding -------------------------------------------------------------
 
+const SWAP_USDC = 152_255n
 const CEILING: FundCeiling = {
-  algoFromMain: NEW_CARD_ALGO,
-  usdcToCard: 250_000n,
-  swapUsdc: 152_255n,
+  algoFromMain: NEW_GRANT_ALGO,
+  usdcToGrant: 250_000n,
+  swapUsdc: SWAP_USDC,
 }
-// What the page would have shown for another amount to a new card.
-const shownFor = (usdcToCard: bigint): FundCeiling => ({ ...CEILING, usdcToCard })
+// What the page would have shown for another amount to a new grant.
+const shownFor = (usdcToGrant: bigint): FundCeiling => ({ ...CEILING, usdcToGrant })
 
 function deps(snapshots: FundSnapshot[], over: Partial<FundDeps> = {}) {
   const calls: string[] = []
@@ -264,7 +281,7 @@ function deps(snapshots: FundSnapshot[], over: Partial<FundDeps> = {}) {
     }),
     quoteSwap: vi.fn(async (algo: bigint) => {
       calls.push(`quote:${algo}`)
-      return 152_255n
+      return SWAP_USDC
     }),
     // A fresh note per call, so a test can tell which record a send carried.
     record: vi.fn(async (_snapshot: FundSnapshot) => {
@@ -279,8 +296,11 @@ function deps(snapshots: FundSnapshot[], over: Partial<FundDeps> = {}) {
       calls.push('watch')
       return { kind: 'unknown' }
     }),
-    send: vi.fn(async (_plan: CardFundingPlan, _snapshot: FundSnapshot, _note: Uint8Array) => {
+    send: vi.fn(async (_plan: GrantFundingPlan, _snapshot: FundSnapshot, _note: Uint8Array) => {
       calls.push('send')
+    }),
+    refundStuck: vi.fn(async (_snapshot: FundSnapshot) => {
+      calls.push('refund')
     }),
     pause: vi.fn(async (ms: number) => {
       calls.push(`pause:${ms}`)
@@ -293,130 +313,118 @@ function deps(snapshots: FundSnapshot[], over: Partial<FundDeps> = {}) {
   return { d, calls }
 }
 
+const run = (d: FundDeps, target = 250_000n, ceiling = CEILING, operators: bigint[] = OPS) =>
+  runFunding(target, operators, ceiling, d)
+const planSent = (d: ReturnType<typeof deps>['d'], call = 0) => vi.mocked(d.send).mock.calls[call]
+
 // What the account holds once the swap has landed.
 const AFTER_SWAP = snapshot({
-  main: main({ balance: 1_000_000n + NEW_CARD_ALGO, usdc: RESERVE + 1_000_000n - 152_255n }),
+  main: main({ balance: 1_000_000n + NEW_GRANT_ALGO, usdc: RESERVE + 1_000_000n - SWAP_USDC }),
 })
+const rich = main({ balance: 3_000_000n })
 
 describe('runFunding, an account that holds the ALGO', () => {
-  const rich = snapshot({ main: main({ balance: 3_000_000n }) })
+  const s = snapshot({ main: rich })
 
   it('reads, then sends, and never asks the router', async () => {
-    const { d, calls } = deps([rich])
-    const out = await runFunding(250_000n, CEILING, d)
+    const { d, calls } = deps([s])
+    const out = await run(d)
     // The plan it reports is the one it sent: the page says what went from it.
-    expect(out).toEqual({
-      kind: 'funded',
-      snapshot: rich,
-      plan: vi.mocked(d.send).mock.calls[0][0],
-    })
-    expect(calls).toEqual(['stage:checking', 'read', 'record', 'stage:funding', 'send'])
+    expect(out).toEqual({ kind: 'funded', snapshot: s, plan: planSent(d)[0] })
+    expect(calls).toEqual(['stage:checking', 'read', 'record', 'stage:funding', 'send', 'refund'])
     expect(d.quoteSwap).not.toHaveBeenCalled()
     expect(d.swap).not.toHaveBeenCalled()
   })
 
-  it('sends the plan for the target, built from the snapshot it read', async () => {
-    const { d } = deps([rich])
-    await runFunding(250_000n, CEILING, d)
-    const [plan, from] = vi.mocked(d.send).mock.calls[0]
+  it('sends the plan for the target and operators, built from the snapshot it read', async () => {
+    const { d } = deps([s])
+    await run(d, 250_000n, CEILING, [4n])
+    const [plan, from] = planSent(d)
     expect(plan.usdcFromMain).toBe(250_000n)
-    expect(from).toBe(rich)
+    expect(plan.calls[0].args.at(-1)).toEqual([4n, 0n, 0n, 0n, 0n, 0n, 0n, 0n])
+    expect(from).toBe(s)
   })
 
-  it('signs nothing for a card that needs nothing', async () => {
-    const s = setUp()
-    const { d, calls } = deps([s])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({ kind: 'nothing-to-send', snapshot: s })
-    expect(calls).toEqual(['stage:checking', 'read', 'record'])
+  it('signs nothing for a grant that needs nothing', async () => {
+    const whole = setUp()
+    const { d, calls } = deps([whole])
+    expect(await run(d)).toEqual({ kind: 'nothing-to-send', snapshot: whole })
+    expect(calls).toEqual(['stage:checking', 'read', 'record', 'refund'])
+  })
+
+  it('sends a change of operators alone, from an account that has no USDC to give', async () => {
+    const { d } = deps([setUp({ main: main({ balance: 3_000_000n, usdc: null }) })])
+    const shown = { algoFromMain: 1_000n, usdcToGrant: 0n, swapUsdc: 0n }
+    expect(await run(d, 250_000n, shown, [4n])).toMatchObject({ kind: 'funded' })
+    expect(planSent(d)[0].calls.map((c) => c.method)).toEqual(['updateGrant'])
   })
 
   it('refuses a target past what the account can spend, before signing', async () => {
-    const { d } = deps([rich])
-    expect(await runFunding(1_000_001n, shownFor(1_000_001n), d)).toEqual({
+    const { d } = deps([s])
+    expect(await run(d, 1_000_001n, shownFor(1_000_001n))).toEqual({
       kind: 'refused',
       reason: 'over-max',
     })
-    expect(await runFunding(1_000_000n, shownFor(1_000_000n), d)).toMatchObject({
-      kind: 'funded',
-    })
+    expect(await run(d, 1_000_000n, shownFor(1_000_000n))).toMatchObject({ kind: 'funded' })
     expect(d.send).toHaveBeenCalledTimes(1)
   })
 
   it('refuses an account with no USDC, before signing', async () => {
     const { d } = deps([snapshot({ main: main({ balance: 3_000_000n, usdc: null }) })])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({ kind: 'refused', reason: 'no-usdc' })
+    expect(await run(d)).toEqual({ kind: 'refused', reason: 'no-usdc' })
     expect(d.send).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['killed', 'card-killed'],
-    ['foreign', 'card-foreign'],
-  ] as const)('refuses a %s card before anything else', async (cardClass, reason) => {
-    const { d, calls } = deps([setUp({ cardClass, card: { ...SET_UP_CARD, usdc: 0n } })])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({ kind: 'refused', reason })
-    expect(calls).toEqual(['stage:checking', 'read', 'record'])
-  })
-
-  // "Nothing to send" ends in the key being handed over, so a card that needs
-  // nothing must still be refused for what it is.
-  it.each([
-    ['killed', 'card-killed'],
-    ['foreign', 'card-foreign'],
-  ] as const)('refuses a %s card that needs nothing', async (cardClass, reason) => {
-    const { d, calls } = deps([setUp({ cardClass })])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({ kind: 'refused', reason })
-    expect(calls).toEqual(['stage:checking', 'read', 'record'])
-  })
-
-  // The app can take the card's setup apart between approvals. The user
-  // approved what the page showed, not whatever the card needs by now.
+  // The grant can be spent or closed between the page and the click. The user
+  // approved what the page showed, not whatever the grant needs by now.
   it('refuses when the group needs more ALGO than the user was shown', async () => {
-    const { d } = deps([rich])
-    const out = await runFunding(250_000n, { ...CEILING, algoFromMain: NEW_CARD_ALGO - 1n }, d)
+    const { d } = deps([s])
+    const out = await run(d, 250_000n, { ...CEILING, algoFromMain: NEW_GRANT_ALGO - 1n })
     expect(out).toEqual({ kind: 'refused', reason: 'costs-more' })
     expect(d.send).not.toHaveBeenCalled()
   })
 })
 
-// The app holds the card's key. It can empty the card after the page has read
-// it and before the user clicks: the same target then needs far more USDC than
-// the page showed.
-describe('runFunding, a card emptied between the page and the click', () => {
-  const rich = main({ balance: 3_000_000n })
-  // The page read a card holding $0.25 and showed a top-up of one base unit.
-  const shown: FundCeiling = { algoFromMain: 2_000n, usdcToCard: 1n, swapUsdc: 0n }
-  const emptied = setUp({ main: rich, card: { ...SET_UP_CARD, usdc: 0n } })
+// The site can spend its grant after the page has read it and before the user
+// clicks: the same target then needs far more USDC than the page showed.
+describe('runFunding, a grant spent between the page and the click', () => {
+  // The page read a grant holding $0.25 and showed a top-up of one base unit.
+  const shown: FundCeiling = { algoFromMain: 3_000n, usdcToGrant: 1n, swapUsdc: 0n }
+  const spent = heldGrant({ usdcBalance: 0n })
 
-  it('sends what was shown when the card is as the page read it', async () => {
+  it('sends what was shown when the grant is as the page read it', async () => {
     const { d } = deps([setUp({ main: rich })])
-    expect(await runFunding(250_001n, shown, d)).toMatchObject({ kind: 'funded' })
-    const [plan] = vi.mocked(d.send).mock.calls[0]
-    expect(plan.usdcFromMain).toBe(1n)
+    expect(await run(d, 250_001n, shown)).toMatchObject({ kind: 'funded' })
+    expect(planSent(d)[0].usdcFromMain).toBe(1n)
   })
 
   it('refuses, with nothing signed, when the same target now needs more USDC', async () => {
-    const { d } = deps([emptied])
-    expect(await runFunding(250_001n, shown, d)).toEqual({ kind: 'refused', reason: 'costs-more' })
+    const { d } = deps([setUp({ main: rich, grant: spent })])
+    expect(await run(d, 250_001n, shown)).toEqual({ kind: 'refused', reason: 'costs-more' })
     expect(d.send).not.toHaveBeenCalled()
   })
 
   it('holds the USDC to exactly what was shown', async () => {
     const { d } = deps([setUp({ main: rich })])
-    expect(await runFunding(250_002n, shown, d)).toMatchObject({ reason: 'costs-more' })
-    expect(await runFunding(250_001n, shown, d)).toMatchObject({ kind: 'funded' })
+    expect(await run(d, 250_002n, shown)).toMatchObject({ reason: 'costs-more' })
+    expect(await run(d, 250_001n, shown)).toMatchObject({ kind: 'funded' })
     expect(d.send).toHaveBeenCalledTimes(1)
   })
 
-  it('refuses when the card is emptied while the swap runs', async () => {
+  it('refuses when the grant is spent while the swap runs', async () => {
     const short = setUp({ main: main({ balance: 501_000n }) })
-    const after = setUp({
-      main: main({ balance: 1_002_000n }),
-      card: { ...SET_UP_CARD, usdc: 0n },
-    })
+    const after = setUp({ main: main({ balance: 1_002_000n }), grant: spent })
     const { d } = deps([short, after])
-    const out = await runFunding(250_001n, { ...shown, swapUsdc: 152_255n }, d)
+    const out = await run(d, 250_001n, { ...shown, swapUsdc: SWAP_USDC })
     expect(d.swap).toHaveBeenCalledTimes(1)
     expect(out).toEqual({ kind: 'refused', reason: 'costs-more' })
+    expect(d.send).not.toHaveBeenCalled()
+  })
+
+  it('refuses when the grant was switched off meanwhile, and would be made again', async () => {
+    const { d } = deps([snapshot({ main: rich })])
+    expect(await run(d, 250_001n, shown)).toEqual({ kind: 'refused', reason: 'costs-more' })
+    expect(d.record).not.toHaveBeenCalled()
     expect(d.send).not.toHaveBeenCalled()
   })
 })
@@ -424,23 +432,20 @@ describe('runFunding, a card emptied between the page and the click', () => {
 describe('runFunding, an account short of ALGO on mainnet', () => {
   it('quotes, swaps, reads again, then sends', async () => {
     const { d, calls } = deps([snapshot(), AFTER_SWAP])
-    const out = await runFunding(250_000n, CEILING, d)
-    expect(out).toEqual({
-      kind: 'funded',
-      snapshot: AFTER_SWAP,
-      plan: vi.mocked(d.send).mock.calls[0][0],
-    })
+    const out = await run(d)
+    expect(out).toEqual({ kind: 'funded', snapshot: AFTER_SWAP, plan: planSent(d)[0] })
     expect(calls).toEqual([
       'stage:checking',
       'read',
-      `quote:${paddedSwapAlgo(NEW_CARD_ALGO)}`,
+      `quote:${paddedSwapAlgo(NEW_GRANT_ALGO)}`,
       'record',
       'stage:swapping',
-      `swap:152255:${NEW_CARD_ALGO}`,
+      `swap:${SWAP_USDC}:${NEW_GRANT_ALGO}`,
       'stage:checking',
       'read',
       'stage:funding',
       'send',
+      'refund',
     ])
   })
 
@@ -448,119 +453,90 @@ describe('runFunding, an account short of ALGO on mainnet', () => {
   // dep refuses a quote under this before it signs.
   it('gives the swap the unpadded ALGO as its floor', async () => {
     const { d } = deps([snapshot(), AFTER_SWAP])
-    await runFunding(250_000n, CEILING, d)
-    expect(d.swap).toHaveBeenCalledWith(152_255n, NEW_CARD_ALGO, expect.any(Function))
+    await run(d)
+    expect(d.swap).toHaveBeenCalledWith(SWAP_USDC, NEW_GRANT_ALGO, expect.any(Function))
   })
 
   it('refuses a swap more than 5% dearer than shown, before swapping', async () => {
     const { d } = deps([snapshot(), AFTER_SWAP], {
-      quoteSwap: vi.fn(async () => (152_255n * 105n) / 100n + 1n),
+      quoteSwap: vi.fn(async () => (SWAP_USDC * 105n) / 100n + 1n),
     })
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'refused',
-      reason: 'costs-more',
-    })
+    expect(await run(d)).toEqual({ kind: 'refused', reason: 'costs-more' })
     expect(d.swap).not.toHaveBeenCalled()
     expect(d.send).not.toHaveBeenCalled()
   })
 
   it('refuses a swap the user was shown none of', async () => {
     const { d } = deps([snapshot(), AFTER_SWAP])
-    const out = await runFunding(250_000n, { ...CEILING, swapUsdc: 0n }, d)
+    const out = await run(d, 250_000n, { ...CEILING, swapUsdc: 0n })
     expect(out).toEqual({ kind: 'refused', reason: 'costs-more' })
     expect(d.swap).not.toHaveBeenCalled()
   })
 
   it('counts the swap against what the account can spend, before swapping', async () => {
     const { d } = deps([snapshot(), AFTER_SWAP])
-    const max = 1_000_000n - 152_255n
-    expect(await runFunding(max + 1n, shownFor(max + 1n), d)).toEqual({
+    const max = 1_000_000n - SWAP_USDC
+    expect(await run(d, max + 1n, shownFor(max + 1n))).toEqual({
       kind: 'refused',
       reason: 'over-max',
     })
     expect(d.swap).not.toHaveBeenCalled()
-    expect(await runFunding(max, shownFor(max), d)).toMatchObject({ kind: 'funded' })
+    expect(await run(d, max, shownFor(max))).toMatchObject({ kind: 'funded' })
+    // At what it really costs, which may be a little over the price shown.
+    const { d: dearer } = deps([snapshot(), AFTER_SWAP], {
+      quoteSwap: vi.fn(async () => (SWAP_USDC * 103n) / 100n),
+    })
+    expect(await run(dearer, max, shownFor(max))).toEqual({ kind: 'refused', reason: 'over-max' })
+    expect(dearer.swap).not.toHaveBeenCalled()
   })
 
   // The page's "Up to" must be an amount Approve takes, even when the real
   // quote comes back as dear as the ceiling allows.
   it('funds the maximum the page offers, with the swap at the top of its drift', async () => {
     const s = snapshot()
-    const offered = priceFunding(s, 200_000n, 0n).maxTargetUsdc
-    const price = priceFunding(s, 200_000n, offered)
+    const offered = priceFunding(s, 200_000n, 0n, OPS).maxTargetUsdc
+    const price = priceFunding(s, 200_000n, offered, OPS)
     expect(price.refusal).toBeNull()
     const dear = swapCeilingUsdc(price.swapUsdc)
     const { d } = deps(
       [s, { ...AFTER_SWAP, main: { ...AFTER_SWAP.main, usdc: RESERVE + 1_000_000n - dear } }],
       { quoteSwap: vi.fn(async () => dear) },
     )
-    const out = await runFunding(
-      offered,
-      {
-        algoFromMain: price.plan.algoFromMain,
-        usdcToCard: price.plan.usdcFromMain,
-        swapUsdc: price.swapUsdc,
-      },
-      d,
-    )
-    expect(out).toMatchObject({ kind: 'funded' })
+    expect(await run(d, offered, ceilingOf(price))).toMatchObject({ kind: 'funded' })
   })
 
   it('stops when the swap bought too little for the group to land', async () => {
-    const thin = snapshot({ main: main({ balance: MAIN_MBR + NEW_CARD_ALGO - 1n }) })
+    const thin = snapshot({ main: main({ balance: MAIN_MBR + NEW_GRANT_ALGO - 1n }) })
     const { d } = deps([snapshot(), thin])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'refused',
-      reason: 'needs-algo',
-    })
+    expect(await run(d)).toEqual({ kind: 'refused', reason: 'needs-algo' })
     expect(d.swap).toHaveBeenCalledTimes(1)
     expect(d.send).not.toHaveBeenCalled()
   })
 
   it('sends when the swap left the account exactly at its minimum after the group', async () => {
-    const exact = snapshot({ main: main({ balance: MAIN_MBR + NEW_CARD_ALGO }) })
+    const exact = snapshot({ main: main({ balance: MAIN_MBR + NEW_GRANT_ALGO }) })
     const { d } = deps([snapshot(), exact])
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
+    expect(await run(d)).toMatchObject({ kind: 'funded' })
     expect(d.swap).toHaveBeenCalledTimes(1)
   })
 
   it('refuses when another account is loaded after the swap', async () => {
     const swapped = { ...AFTER_SWAP, main: { ...AFTER_SWAP.main, address: OTHER } }
     const { d } = deps([snapshot(), swapped])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'refused',
-      reason: 'account-changed',
-    })
-    expect(d.send).not.toHaveBeenCalled()
-  })
-
-  it('refuses when the card read after the swap is another card', async () => {
-    const moved = { ...AFTER_SWAP, card: { ...AFTER_SWAP.card, address: OTHER } }
-    const { d } = deps([snapshot(), moved])
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ reason: 'account-changed' })
-    expect(d.send).not.toHaveBeenCalled()
-  })
-
-  it('refuses a card rekeyed while the swap ran', async () => {
-    const { d } = deps([snapshot(), { ...AFTER_SWAP, cardClass: 'foreign' }])
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ reason: 'card-foreign' })
+    expect(await run(d)).toEqual({ kind: 'refused', reason: 'account-changed' })
     expect(d.send).not.toHaveBeenCalled()
   })
 
   it('holds the group read after the swap to the same ALGO ceiling', async () => {
-    const dearer = { ...AFTER_SWAP, minFee: 2_000n }
-    const { d } = deps([snapshot(), dearer])
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ reason: 'costs-more' })
+    const { d } = deps([snapshot(), { ...AFTER_SWAP, minFee: 2_000n }])
+    expect(await run(d)).toMatchObject({ reason: 'costs-more' })
     expect(d.send).not.toHaveBeenCalled()
   })
 
   it('checks the USDC again after the swap, against what is left', async () => {
-    const drained = {
-      ...AFTER_SWAP,
-      main: { ...AFTER_SWAP.main, usdc: RESERVE + 249_999n },
-    }
+    const drained = { ...AFTER_SWAP, main: { ...AFTER_SWAP.main, usdc: RESERVE + 249_999n } }
     const { d } = deps([snapshot(), drained])
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ reason: 'over-max' })
+    expect(await run(d)).toMatchObject({ reason: 'over-max' })
     expect(d.send).not.toHaveBeenCalled()
   })
 })
@@ -570,10 +546,7 @@ describe('runFunding, an account short of ALGO off mainnet', () => {
     'returns needs-algo on %s and never calls the router',
     async (network) => {
       const { d, calls } = deps([snapshot({ network })])
-      expect(await runFunding(250_000n, CEILING, d)).toEqual({
-        kind: 'refused',
-        reason: 'needs-algo',
-      })
+      expect(await run(d)).toEqual({ kind: 'refused', reason: 'needs-algo' })
       expect(d.quoteSwap).not.toHaveBeenCalled()
       expect(d.swap).not.toHaveBeenCalled()
       expect(d.send).not.toHaveBeenCalled()
@@ -582,8 +555,8 @@ describe('runFunding, an account short of ALGO off mainnet', () => {
   )
 
   it('funds without the router when the account holds the ALGO', async () => {
-    const { d } = deps([snapshot({ network: 'testnet', main: main({ balance: 3_000_000n }) })])
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
+    const { d } = deps([snapshot({ network: 'testnet', main: rich })])
+    expect(await run(d)).toMatchObject({ kind: 'funded' })
     expect(d.quoteSwap).not.toHaveBeenCalled()
   })
 })
@@ -610,7 +583,7 @@ describe('runFunding, a swap that throws before it is signed', () => {
 
   it('stops with SwapFailedError at once: no read, no pause, no watch', async () => {
     const { d, calls } = deps([snapshot(), AFTER_SWAP], { swap: unsigned() })
-    const err = await runFunding(250_000n, CEILING, d).catch((e: unknown) => e)
+    const err = await run(d).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(SwapFailedError)
     expect((err as Error).cause).toBe(refused)
     expect(d.readSnapshot).toHaveBeenCalledTimes(1)
@@ -624,7 +597,7 @@ describe('runFunding, a swap that throws before it is signed', () => {
 describe('runFunding, a swap that throws after it is signed', () => {
   it('waits on the watch, with the swap it signed and the network it read', async () => {
     const { d } = deps([snapshot(), AFTER_SWAP], { swap: lostAfterSigning() })
-    await runFunding(250_000n, CEILING, d).catch(() => {})
+    await run(d).catch(() => {})
     expect(d.watchSwap).toHaveBeenCalledTimes(1)
     const [ref, network] = vi.mocked(d.watchSwap).mock.calls[0]
     expect(ref).toBe(SIGNED)
@@ -637,14 +610,10 @@ describe('runFunding, a swap that throws after it is signed', () => {
       swap: lostAfterSigning(),
       watchSwap: verdict({ kind: 'confirmed', round: ROUND + 2n }),
     })
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'funded',
-      snapshot: after,
-      plan: vi.mocked(d.send).mock.calls[0][0],
-    })
+    expect(await run(d)).toEqual({ kind: 'funded', snapshot: after, plan: planSent(d)[0] })
     expect(d.swap).toHaveBeenCalledTimes(1)
     expect(stagesOf(calls)).toEqual(['checking', 'swapping', 'confirming', 'checking', 'funding'])
-    expect(vi.mocked(d.send).mock.calls[0][1]).toBe(after)
+    expect(planSent(d)[1]).toBe(after)
   })
 
   // The watch's round, not the SDK's (it threw): a read from before it shows
@@ -656,20 +625,14 @@ describe('runFunding, a swap that throws after it is signed', () => {
       swap: lostAfterSigning(),
       watchSwap: verdict({ kind: 'confirmed', round: ROUND + 2n }),
     })
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'funded',
-      snapshot: caught,
-      plan: vi.mocked(d.send).mock.calls[0][0],
-    })
+    expect(await run(d)).toEqual({ kind: 'funded', snapshot: caught, plan: planSent(d)[0] })
     expect(calls.filter((c) => c.startsWith('pause'))).toEqual([`pause:${SWAP_SETTLE_PAUSE_MS}`])
   })
 
   // The read the watch let through is checked like the read after any swap.
   it.each([
-    ['needs-algo', snapshot({ main: main({ balance: MAIN_MBR + NEW_CARD_ALGO - 1n }) })],
+    ['needs-algo', snapshot({ main: main({ balance: MAIN_MBR + NEW_GRANT_ALGO - 1n }) })],
     ['account-changed', { ...AFTER_SWAP, main: { ...AFTER_SWAP.main, address: OTHER } }],
-    ['account-changed', { ...AFTER_SWAP, card: { ...NEW_CARD, address: OTHER } }],
-    ['card-foreign', { ...AFTER_SWAP, cardClass: 'foreign' as const }],
     ['costs-more', { ...AFTER_SWAP, minFee: 2_000n }],
     ['over-max', { ...AFTER_SWAP, main: { ...AFTER_SWAP.main, usdc: RESERVE + 249_999n } }],
   ])('still refuses as %s after a swap the watch confirmed', async (reason, after) => {
@@ -677,7 +640,7 @@ describe('runFunding, a swap that throws after it is signed', () => {
       swap: lostAfterSigning(),
       watchSwap: verdict({ kind: 'confirmed', round: ROUND }),
     })
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({ kind: 'refused', reason })
+    expect(await run(d)).toEqual({ kind: 'refused', reason })
     expect(d.send).not.toHaveBeenCalled()
   })
 
@@ -686,7 +649,7 @@ describe('runFunding, a swap that throws after it is signed', () => {
       swap: lostAfterSigning(),
       watchSwap: verdict({ kind: 'expired' }),
     })
-    const err = await runFunding(250_000n, CEILING, d).catch((e: unknown) => e)
+    const err = await run(d).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(SwapFailedError)
     expect((err as Error).cause).toBe(LOST)
     expect(d.readSnapshot).toHaveBeenCalledTimes(1)
@@ -700,7 +663,7 @@ describe('runFunding, a swap that throws after it is signed', () => {
       swap: lostAfterSigning(),
       watchSwap: verdict({ kind: 'unknown' }),
     })
-    await expect(runFunding(250_000n, CEILING, d)).rejects.toBe(LOST)
+    await expect(run(d)).rejects.toBe(LOST)
     expect(d.readSnapshot).toHaveBeenCalledTimes(1)
     expect(d.send).not.toHaveBeenCalled()
     expect(stagesOf(calls)).toEqual(['checking', 'swapping', 'confirming'])
@@ -708,7 +671,7 @@ describe('runFunding, a swap that throws after it is signed', () => {
 
   it('pauses for nothing and watches nothing when the swap succeeds', async () => {
     const { d, calls } = deps([snapshot(), AFTER_SWAP])
-    await runFunding(250_000n, CEILING, d)
+    await run(d)
     expect(d.pause).not.toHaveBeenCalled()
     expect(d.watchSwap).not.toHaveBeenCalled()
     expect(stagesOf(calls)).toEqual(['checking', 'swapping', 'checking', 'funding'])
@@ -729,11 +692,7 @@ describe('runFunding, a failed read after the swap', () => {
 
   it('reads again after a pause, and funds', async () => {
     const { d, calls } = deps([], { readSnapshot: flaky(2) })
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'funded',
-      snapshot: AFTER_SWAP,
-      plan: vi.mocked(d.send).mock.calls[0][0],
-    })
+    expect(await run(d)).toEqual({ kind: 'funded', snapshot: AFTER_SWAP, plan: planSent(d)[0] })
     expect(calls.filter((c) => c.startsWith('pause'))).toEqual([
       `pause:${SWAP_SETTLE_PAUSE_MS}`,
       `pause:${SWAP_SETTLE_PAUSE_MS}`,
@@ -745,7 +704,7 @@ describe('runFunding, a failed read after the swap', () => {
     const offline = new Error('offline')
     const readSnapshot = flaky(1 + SWAP_SETTLE_READS, offline)
     const { d } = deps([], { readSnapshot })
-    const err = await runFunding(250_000n, CEILING, d).catch((e: unknown) => e)
+    const err = await run(d).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(AfterSwapReadError)
     expect((err as Error).cause).toBe(offline)
     expect(readSnapshot).toHaveBeenCalledTimes(2 + SWAP_SETTLE_READS)
@@ -757,23 +716,14 @@ describe('runFunding, a failed read after the swap', () => {
 
   it('funds when the last of those tries is the one that works', async () => {
     const { d } = deps([], { readSnapshot: flaky(SWAP_SETTLE_READS) })
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
+    expect(await run(d)).toMatchObject({ kind: 'funded' })
   })
 
   it('does not read again when the session is another account’s', async () => {
     const final = new AccountChangedError()
     const readSnapshot = flaky(1, final)
     const { d } = deps([], { readSnapshot })
-    await expect(runFunding(250_000n, CEILING, d)).rejects.toBe(final)
-    expect(readSnapshot).toHaveBeenCalledTimes(2)
-    expect(d.pause).not.toHaveBeenCalled()
-  })
-
-  it('does not read again when the app has no generation left', async () => {
-    const final = new GenerationWalkError('no generation left')
-    const readSnapshot = flaky(1, final)
-    const { d } = deps([], { readSnapshot })
-    await expect(runFunding(250_000n, CEILING, d)).rejects.toBe(final)
+    await expect(run(d)).rejects.toBe(final)
     expect(readSnapshot).toHaveBeenCalledTimes(2)
     expect(d.pause).not.toHaveBeenCalled()
   })
@@ -781,7 +731,7 @@ describe('runFunding, a failed read after the swap', () => {
   it('does not retry the first read, before anything has been bought', async () => {
     const readSnapshot = vi.fn(async () => Promise.reject(new Error('offline')))
     const { d } = deps([], { readSnapshot })
-    await expect(runFunding(250_000n, CEILING, d)).rejects.toThrow('offline')
+    await expect(run(d)).rejects.toThrow('offline')
     expect(readSnapshot).toHaveBeenCalledTimes(1)
     expect(d.pause).not.toHaveBeenCalled()
   })
@@ -799,25 +749,25 @@ describe('runFunding, the read after the swap is held to its round', () => {
     const { d, calls } = deps([snapshot(), at(SWAP_ROUND - 1n), at(SWAP_ROUND)], {
       swap: confirmedIn(SWAP_ROUND),
     })
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
+    expect(await run(d)).toEqual({
       kind: 'funded',
       snapshot: at(SWAP_ROUND),
-      plan: vi.mocked(d.send).mock.calls[0][0],
+      plan: planSent(d)[0],
     })
     expect(d.readSnapshot).toHaveBeenCalledTimes(3)
     expect(calls.filter((c) => c.startsWith('pause'))).toEqual([`pause:${SWAP_SETTLE_PAUSE_MS}`])
-    expect(vi.mocked(d.send).mock.calls[0][1]).toEqual(at(SWAP_ROUND))
+    expect(planSent(d)[1]).toEqual(at(SWAP_ROUND))
   })
 
   it('takes a read past the round at once', async () => {
     const { d } = deps([snapshot(), at(SWAP_ROUND + 1n)], { swap: confirmedIn(SWAP_ROUND) })
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
+    expect(await run(d)).toMatchObject({ kind: 'funded' })
     expect(d.pause).not.toHaveBeenCalled()
   })
 
   it('throws AfterSwapReadError, with no cause, when every read stays behind', async () => {
     const { d } = deps([snapshot(), at(SWAP_ROUND - 1n)], { swap: confirmedIn(SWAP_ROUND) })
-    const err = await runFunding(250_000n, CEILING, d).catch((e: unknown) => e)
+    const err = await run(d).catch((e: unknown) => e)
     expect(err).toBeInstanceOf(AfterSwapReadError)
     expect((err as Error).cause).toBeUndefined()
     expect(d.readSnapshot).toHaveBeenCalledTimes(2 + SWAP_SETTLE_READS)
@@ -832,7 +782,7 @@ describe('runFunding, the read after the swap is held to its round', () => {
       at(SWAP_ROUND),
     ]
     const { d } = deps(reads, { swap: confirmedIn(SWAP_ROUND) })
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
+    expect(await run(d)).toMatchObject({ kind: 'funded' })
   })
 
   it('stops at once, with no pause, when the session is another account’s', async () => {
@@ -845,7 +795,7 @@ describe('runFunding, the read after the swap is held to its round', () => {
       throw final
     })
     const { d } = deps([], { swap: confirmedIn(SWAP_ROUND), readSnapshot })
-    await expect(runFunding(250_000n, CEILING, d)).rejects.toBe(final)
+    await expect(run(d)).rejects.toBe(final)
     expect(readSnapshot).toHaveBeenCalledTimes(3)
     expect(d.pause).toHaveBeenCalledTimes(1)
   })
@@ -858,71 +808,200 @@ describe('runFunding, failures', () => {
         throw new Error('algod down')
       }),
     })
-    await expect(runFunding(250_000n, CEILING, d)).rejects.toThrow('algod down')
+    await expect(run(d)).rejects.toThrow('algod down')
     expect(d.send).not.toHaveBeenCalled()
   })
 
-  it('passes a failed send on', async () => {
-    const { d } = deps([snapshot({ main: main({ balance: 3_000_000n }) })], {
+  it('passes a failed send on, and refunds nothing', async () => {
+    const { d } = deps([snapshot({ main: rich })], {
       send: vi.fn(async () => {
         throw new Error('rejected')
       }),
     })
-    await expect(runFunding(250_000n, CEILING, d)).rejects.toThrow('rejected')
+    await expect(run(d)).rejects.toThrow('rejected')
+    expect(d.send).toHaveBeenCalledTimes(1)
+    expect(d.refundStuck).not.toHaveBeenCalled()
   })
 })
 
-// A crash after a signature must not leave a funded card that no list on the
-// device shows, and nothing local may fail once a swap has been signed. So the
-// card is recorded, and the note sealed, before the first signature of any
-// kind; a card already on chain, before any refusal too.
-describe('runFunding, the device’s record of the card', () => {
-  const rich = main({ balance: 3_000_000n })
+// The contract numbers grants for every owner alike, so a group that makes
+// one names a number that another owner's can take first. algod then refuses
+// the whole group, and the next number is tried.
+describe('runFunding, a new grant whose number was taken', () => {
+  const refusal = () => new GroupRejectedError(400, 'invalid Box reference', ['TX'])
+  const numbered = (id: string) => snapshot({ main: rich, grant: { id, agent: AGENT, held: null } })
+  const refusing = (times: number, err: () => Error = refusal) => {
+    let sent = 0
+    return vi.fn(async (_p: GrantFundingPlan, _s: FundSnapshot, _n: Uint8Array) => {
+      if (sent++ < times) throw err()
+    })
+  }
+
+  it('reads the next number, records that grant, and sends once more', async () => {
+    const { d, calls } = deps([numbered('12'), numbered('13')], { send: refusing(1) })
+    expect(await run(d)).toMatchObject({ kind: 'funded', snapshot: { grant: { id: '13' } } })
+    expect(d.send).toHaveBeenCalledTimes(2)
+    expect(planSent(d, 1)[0].calls[1].args[0]).toBe(13n)
+    // Each grant's own record, and its own note.
+    expect(vi.mocked(d.record).mock.calls.map(([s]) => s.grant.id)).toEqual(['12', '13'])
+    expect(planSent(d, 1)[2]).not.toEqual(planSent(d, 0)[2])
+    expect(calls.filter((c) => c.startsWith('pause'))).toEqual([`pause:${CREATE_RETRY_PAUSE_MS}`])
+  })
+
+  it('gives up after three groups', async () => {
+    const reads = ['12', '13', '14', '15'].map(numbered)
+    const { d } = deps(reads, { send: refusing(9) })
+    await expect(run(d)).rejects.toBeInstanceOf(GroupRejectedError)
+    expect(d.send).toHaveBeenCalledTimes(3)
+    expect(CREATE_ATTEMPTS).toBe(3)
+  })
+
+  it('does not send again when the number is still free, so was not why', async () => {
+    const { d } = deps([numbered('12')], { send: refusing(1) })
+    await expect(run(d)).rejects.toBeInstanceOf(GroupRejectedError)
+    expect(d.send).toHaveBeenCalledTimes(1)
+  })
+
+  // One that may have landed, or could still, would be made twice.
+  it.each([
+    ['undecided', () => new GroupUndecidedError(['TX'], ROUND)],
+    ['expired', () => new GroupExpiredError(['TX'], ROUND)],
+  ])('does not send again when the first is %s', async (_name, err) => {
+    const { d } = deps([numbered('12'), numbered('13')], { send: refusing(1, err) })
+    await expect(run(d)).rejects.toThrow()
+    expect(d.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not send a refused top-up again', async () => {
+    const { d } = deps([setUp({ main: rich })], { send: refusing(1) })
+    const shown = { algoFromMain: 3_000n, usdcToGrant: 1n, swapUsdc: 0n }
+    await expect(run(d, 250_001n, shown)).rejects.toBeInstanceOf(GroupRejectedError)
+    expect(d.send).toHaveBeenCalledTimes(1)
+  })
+
+  // Another popup, or another device, connected the same site meanwhile.
+  it('takes the site’s grant when one is there now, rather than make a second', async () => {
+    const made = setUp({ main: rich })
+    const { d } = deps([numbered('12'), made], { send: refusing(1) })
+    expect(await run(d)).toEqual({ kind: 'nothing-to-send', snapshot: made })
+    expect(d.send).toHaveBeenCalledTimes(1)
+  })
+
+  // The other device took the very number this one named.
+  it('tops the site’s grant up when it was made under the number lost', async () => {
+    const held = ownedGrant({ id: 12n, usdcBalance: 100_000n })
+    const made = snapshot({ main: rich, grant: { id: '12', agent: AGENT, held } })
+    const { d } = deps([numbered('12'), made], { send: refusing(1) })
+    expect(await run(d)).toMatchObject({ kind: 'funded', snapshot: made })
+    expect(planSent(d, 1)[0]).toMatchObject({ creates: false, usdcFromMain: 150_000n })
+  })
+
+  it('holds the later group to the same ceiling', async () => {
+    const dearer = { ...numbered('13'), minFee: 2_000n }
+    const { d } = deps([numbered('12'), dearer], { send: refusing(1) })
+    expect(await run(d)).toEqual({ kind: 'refused', reason: 'costs-more' })
+    expect(d.send).toHaveBeenCalledTimes(1)
+  })
+
+  it('checks the USDC again for the later group', async () => {
+    const drained = { ...numbered('13'), main: { ...rich, usdc: RESERVE + 1n } }
+    const { d } = deps([numbered('12'), drained], { send: refusing(1) })
+    expect(await run(d)).toEqual({ kind: 'refused', reason: 'over-max' })
+    expect(d.send).toHaveBeenCalledTimes(1)
+  })
+
+  // The refusal is what happened. Reported as the read's own failure, the user
+  // would be told the payment may still go through.
+  it('reports the refusal when the read after it fails', async () => {
+    const readSnapshot = vi
+      .fn<FundDeps['readSnapshot']>()
+      .mockResolvedValueOnce(numbered('12'))
+      .mockRejectedValue(new Error('offline'))
+    const { d } = deps([], { readSnapshot, send: refusing(1) })
+    await expect(run(d)).rejects.toBeInstanceOf(GroupRejectedError)
+  })
+
+  // From behind the swap, the account shows none of the ALGO it bought.
+  it('holds that read to the swap’s round', async () => {
+    const swapped = ROUND + 5n
+    const at = (id: string, round: bigint) => ({
+      ...AFTER_SWAP,
+      main: { ...AFTER_SWAP.main, round },
+      grant: { id, agent: AGENT, held: null },
+    })
+    const { d } = deps([snapshot(), at('12', swapped), at('13', swapped - 1n), at('13', swapped)], {
+      send: refusing(1),
+      swap: vi.fn(async () => ({ confirmedRound: swapped })),
+    })
+    expect(await run(d)).toMatchObject({ kind: 'funded', snapshot: at('13', swapped) })
+    expect(d.swap).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Requests whose node never answered hold their price and one of the site's
+// four slots, and the site's key has no ALGO to refund them with.
+describe('runFunding, the site’s stuck requests', () => {
+  const shown = (algoFromMain: bigint): FundCeiling => ({
+    algoFromMain,
+    usdcToGrant: 0n,
+    swapUsdc: 0n,
+  })
+
+  it('refunds them after the group, from the snapshot it sent from', async () => {
+    const s = snapshot({ main: rich, stuck: stuck(1) })
+    const { d, calls } = deps([s])
+    const ceiling = { ...CEILING, algoFromMain: NEW_GRANT_ALGO + 1_000n }
+    expect(await run(d, 250_000n, ceiling)).toMatchObject({ kind: 'funded' })
+    expect(d.refundStuck).toHaveBeenCalledExactlyOnceWith(s)
+    expect(calls.indexOf('refund')).toBeGreaterThan(calls.indexOf('send'))
+  })
+
+  it('refunds them when there is nothing else to do', async () => {
+    const s = setUp({ stuck: stuck(2) })
+    const { d } = deps([s])
+    expect(await run(d, 250_000n, shown(2_000n))).toMatchObject({ kind: 'nothing-to-send' })
+    expect(d.refundStuck).toHaveBeenCalledExactlyOnceWith(s)
+  })
+
+  it('leaves them for later when they would cost more than was shown', async () => {
+    const { d } = deps([setUp({ stuck: stuck(2) })])
+    expect(await run(d, 250_000n, shown(1_999n))).toMatchObject({ kind: 'nothing-to-send' })
+    expect(d.refundStuck).not.toHaveBeenCalled()
+  })
+
+  it('refunds nothing for an approval it refuses', async () => {
+    const { d } = deps([snapshot({ main: rich, stuck: stuck(1) })])
+    expect(await run(d)).toEqual({ kind: 'refused', reason: 'costs-more' })
+    expect(d.refundStuck).not.toHaveBeenCalled()
+  })
+})
+
+// A crash after a signature must not leave a grant that no list on the device
+// can name, and nothing local may fail once a swap has been signed. So the
+// grant is recorded, and the note sealed, before the first signature of any
+// kind; a grant already on chain, before any refusal too.
+describe('runFunding, the device’s record of the grant', () => {
   const noteOf = async (d: ReturnType<typeof deps>['d'], call = 0) =>
     (await vi.mocked(d.record).mock.results[call].value).note as Uint8Array
   const count = (calls: string[], name: string) => calls.filter((c) => c === name).length
+  const topUp: FundCeiling = { algoFromMain: 3_000n, usdcToGrant: 1n, swapUsdc: 0n }
 
-  it('records a live card straight after the first read, and sends the note it sealed', async () => {
+  it('records a grant it finds straight after the first read, and sends the note it sealed', async () => {
     const s = setUp({ main: rich })
-    const shown: FundCeiling = { algoFromMain: 2_000n, usdcToCard: 1n, swapUsdc: 0n }
     const { d, calls } = deps([s])
-    expect(await runFunding(250_001n, shown, d)).toMatchObject({ kind: 'funded' })
-    expect(calls).toEqual(['stage:checking', 'read', 'record', 'stage:funding', 'send'])
+    expect(await run(d, 250_001n, topUp)).toMatchObject({ kind: 'funded' })
+    expect(calls).toEqual(['stage:checking', 'read', 'record', 'stage:funding', 'send', 'refund'])
     expect(d.record).toHaveBeenCalledExactlyOnceWith(s)
-    expect(vi.mocked(d.send).mock.calls[0][2]).toBe(await noteOf(d))
+    expect(planSent(d)[2]).toBe(await noteOf(d))
   })
 
-  it('records an empty card after every check, just before the send', async () => {
-    const s = snapshot({ main: rich })
-    const { d, calls } = deps([s])
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
-    expect(calls).toEqual(['stage:checking', 'read', 'record', 'stage:funding', 'send'])
-    expect(d.record).toHaveBeenCalledExactlyOnceWith(s)
-    expect(vi.mocked(d.send).mock.calls[0][2]).toBe(await noteOf(d))
-  })
-
-  it('records an empty card before the swap, once, and sends that note', async () => {
+  it('records a new grant before the swap, once, and sends that note', async () => {
     const first = snapshot()
     const { d, calls } = deps([first, AFTER_SWAP])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'funded',
-      snapshot: AFTER_SWAP,
-      plan: vi.mocked(d.send).mock.calls[0][0],
-    })
-    expect(calls).toEqual([
-      'stage:checking',
-      'read',
-      `quote:${paddedSwapAlgo(NEW_CARD_ALGO)}`,
-      'record',
-      'stage:swapping',
-      `swap:152255:${NEW_CARD_ALGO}`,
-      'stage:checking',
-      'read',
-      'stage:funding',
-      'send',
-    ])
+    expect(await run(d)).toMatchObject({ kind: 'funded' })
+    expect(calls.indexOf('record')).toBe(calls.indexOf('stage:swapping') - 1)
     expect(d.record).toHaveBeenCalledExactlyOnceWith(first)
-    expect(vi.mocked(d.send).mock.calls[0][2]).toBe(await noteOf(d))
+    expect(planSent(d)[2]).toBe(await noteOf(d))
   })
 
   it.each([
@@ -936,75 +1015,51 @@ describe('runFunding, the device’s record of the card', () => {
     ['undecided', { swap: lostAfterSigning(), watchSwap: verdict({ kind: 'unknown' }) }, false],
   ] as const)('records once, before the swap, for a swap %s', async (_name, over, funds) => {
     const { d, calls } = deps([snapshot(), AFTER_SWAP], { ...over })
-    const out = await runFunding(250_000n, CEILING, d).catch((e: unknown) => e)
+    const out = await run(d).catch((e: unknown) => e)
     expect(count(calls, 'record')).toBe(1)
     expect(vi.mocked(d.record).mock.invocationCallOrder[0]).toBeLessThan(
       vi.mocked(d.swap).mock.invocationCallOrder[0],
     )
     if (funds) {
       expect(out).toMatchObject({ kind: 'funded' })
-      expect(vi.mocked(d.send).mock.calls[0][2]).toBe(await noteOf(d))
+      expect(planSent(d)[2]).toBe(await noteOf(d))
     } else {
       expect(d.send).not.toHaveBeenCalled()
     }
   })
 
-  it('records once, before the swap, when the read after it has to be retried', async () => {
-    let read = 0
-    const readSnapshot = vi.fn(async () => {
-      read += 1
-      if (read === 1) return snapshot()
-      if (read === 2) throw new Error('offline')
-      return AFTER_SWAP
-    })
-    const { d } = deps([], { readSnapshot })
-    expect(await runFunding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
-    expect(d.record).toHaveBeenCalledTimes(1)
-    expect(vi.mocked(d.record).mock.invocationCallOrder[0]).toBeLessThan(
-      vi.mocked(d.swap).mock.invocationCallOrder[0],
-    )
+  // The number the first read named can be taken while the swap runs.
+  it('records the grant again when its number changed during the swap', async () => {
+    const after = { ...AFTER_SWAP, grant: { ...AFTER_SWAP.grant, id: '13' } }
+    const { d } = deps([snapshot(), after])
+    expect(await run(d)).toMatchObject({ kind: 'funded' })
+    expect(vi.mocked(d.record).mock.calls.map(([s]) => s.grant.id)).toEqual(['12', '13'])
+    expect(planSent(d)[2]).toBe(await noteOf(d, 1))
   })
 
-  // The key is handed over next: the device must know the card it went to.
-  it('records a card that needs nothing', async () => {
+  // The key is handed over next: the device must know the grant it is on.
+  it('records a grant that needs nothing', async () => {
     const s = setUp()
     const { d } = deps([s])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({ kind: 'nothing-to-send', snapshot: s })
+    expect(await run(d)).toEqual({ kind: 'nothing-to-send', snapshot: s })
     expect(d.record).toHaveBeenCalledExactlyOnceWith(s)
   })
 
-  // The card may hold money from an earlier approval, made on another device.
-  // A refusal here is this device's chance to learn of it.
+  // The grant may have been made on another device. A refusal here is this
+  // device's chance to learn whose it is.
   it.each([
-    ['card-killed', setUp({ main: rich, cardClass: 'killed' }), 250_001n, null],
-    ['card-foreign', setUp({ main: rich, cardClass: 'foreign' }), 250_001n, null],
-    [
-      'costs-more',
-      setUp({ main: rich, card: { ...SET_UP_CARD, usdc: 0n } }),
-      250_001n,
-      { algoFromMain: 2_000n, usdcToCard: 1n, swapUsdc: 0n },
-    ],
-    [
-      'over-max',
-      setUp({ main: rich }),
-      1_250_001n,
-      { algoFromMain: 2_000n, usdcToCard: 1_000_001n, swapUsdc: 0n },
-    ],
-    [
-      'no-usdc',
-      setUp({ main: main({ balance: 3_000_000n, usdc: null }) }),
-      250_001n,
-      { algoFromMain: 2_000n, usdcToCard: 1n, swapUsdc: 0n },
-    ],
+    ['costs-more', setUp({ main: rich, grant: heldGrant({ usdcBalance: 0n }) }), 250_001n, topUp],
+    ['over-max', setUp({ main: rich }), 1_250_001n, { ...topUp, usdcToGrant: 1_000_001n }],
+    ['no-usdc', setUp({ main: main({ balance: 3_000_000n, usdc: null }) }), 250_001n, topUp],
     [
       'needs-algo',
       setUp({ network: 'testnet', main: main({ balance: 501_000n }) }),
       250_001n,
-      { algoFromMain: 2_000n, usdcToCard: 1n, swapUsdc: 0n },
+      topUp,
     ],
-  ] as const)('records an existing card it refuses as %s', async (reason, s, target, ceiling) => {
+  ] as const)('records an existing grant it refuses as %s', async (reason, s, target, ceiling) => {
     const { d, calls } = deps([s])
-    expect(await runFunding(target, ceiling ?? CEILING, d)).toEqual({ kind: 'refused', reason })
+    expect(await run(d, target, ceiling)).toEqual({ kind: 'refused', reason })
     expect(d.record).toHaveBeenCalledExactlyOnceWith(s)
     expect(calls.indexOf('record')).toBe(calls.indexOf('read') + 1)
     expect(d.swap).not.toHaveBeenCalled()
@@ -1012,79 +1067,51 @@ describe('runFunding, the device’s record of the card', () => {
   })
 
   // A first approval refused before anything is signed leaves no trace.
+  const over = 1_000_000n - SWAP_USDC + 1n
   it.each([
     [
       'costs-more',
       snapshot({ main: rich }),
       250_000n,
-      { ...CEILING, algoFromMain: NEW_CARD_ALGO - 1n },
+      { ...CEILING, algoFromMain: NEW_GRANT_ALGO - 1n },
       {},
     ],
     ['needs-algo off mainnet', snapshot({ network: 'testnet' }), 250_000n, CEILING, {}],
     ['over-max', snapshot({ main: rich }), 1_000_001n, shownFor(1_000_001n), {}],
-    [
-      'over-max with the swap counted',
-      snapshot(),
-      1_000_000n - 152_255n + 1n,
-      shownFor(1_000_000n - 152_255n + 1n),
-      {},
-    ],
+    ['over-max with the swap counted', snapshot(), over, shownFor(over), {}],
     [
       'costs-more for a swap quote over the ceiling',
       snapshot(),
       250_000n,
       CEILING,
-      { quoteSwap: vi.fn(async () => swapCeilingUsdc(152_255n) + 1n) },
+      { quoteSwap: vi.fn(async () => swapCeilingUsdc(SWAP_USDC) + 1n) },
     ],
-  ])('records nothing for an empty card refused as %s', async (_name, s, target, ceiling, over) => {
-    const { d } = deps([s], over)
-    expect(await runFunding(target, ceiling, d)).toMatchObject({ kind: 'refused' })
+  ])('records nothing for a new grant refused as %s', async (_name, s, target, ceiling, more) => {
+    const { d } = deps([s], more)
+    expect(await run(d, target, ceiling)).toMatchObject({ kind: 'refused' })
     expect(d.record).not.toHaveBeenCalled()
     expect(d.swap).not.toHaveBeenCalled()
     expect(d.send).not.toHaveBeenCalled()
   })
 
   it.each([
-    ['before the swap', [snapshot(), AFTER_SWAP]],
-    ['before the send', [snapshot({ main: rich })]],
-    ['for a card already on chain', [setUp({ main: rich })]],
-  ])('passes a failed record on, with nothing signed, %s', async (_name, snapshots) => {
-    const failure = new Error('disk full')
-    const { d, calls } = deps(snapshots, { record: vi.fn(async () => Promise.reject(failure)) })
-    const shown = { ...CEILING, usdcToCard: 250_001n }
-    await expect(runFunding(250_001n, shown, d)).rejects.toBe(failure)
-    expect(d.record).toHaveBeenCalledTimes(1)
-    expect(d.swap).not.toHaveBeenCalled()
-    expect(d.send).not.toHaveBeenCalled()
-    // The stage never claimed a swap or a send: their failure copy would say
-    // something may have moved.
-    expect(calls.filter((c) => c.startsWith('stage:'))).toEqual(['stage:checking'])
-  })
-
-  it.each([
-    ['account-changed', { ...AFTER_SWAP, main: { ...AFTER_SWAP.main, address: OTHER } }],
-    ['card-killed', { ...AFTER_SWAP, cardClass: 'killed' as const }],
-    ['card-foreign', { ...AFTER_SWAP, cardClass: 'foreign' as const }],
-    ['costs-more', { ...AFTER_SWAP, minFee: 2_000n }],
-    ['needs-algo', snapshot({ main: main({ balance: MAIN_MBR + NEW_CARD_ALGO - 1n }) })],
-  ])('records nothing more when it refuses after the swap as %s', async (reason, after) => {
-    const { d, calls } = deps([snapshot(), after])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({ kind: 'refused', reason })
-    expect(d.swap).toHaveBeenCalledTimes(1)
-    expect(count(calls, 'record')).toBe(1)
-    expect(d.send).not.toHaveBeenCalled()
-  })
-
-  it('records nothing more when the card needs nothing after the swap', async () => {
-    const after = setUp({ main: AFTER_SWAP.main })
-    const { d } = deps([snapshot(), after])
-    expect(await runFunding(250_000n, CEILING, d)).toEqual({
-      kind: 'nothing-to-send',
-      snapshot: after,
-    })
-    expect(d.record).toHaveBeenCalledExactlyOnceWith(snapshot())
-    expect(d.send).not.toHaveBeenCalled()
-  })
+    ['before the swap', [snapshot(), AFTER_SWAP], CEILING, 250_000n],
+    ['before the send', [snapshot({ main: rich })], CEILING, 250_000n],
+    ['for a grant already on chain', [setUp({ main: rich })], topUp, 250_001n],
+  ])(
+    'passes a failed record on, with nothing signed, %s',
+    async (_name, snapshots, shown, target) => {
+      const failure = new Error('disk full')
+      const { d, calls } = deps(snapshots, { record: vi.fn(async () => Promise.reject(failure)) })
+      await expect(run(d, target, shown)).rejects.toBe(failure)
+      expect(d.record).toHaveBeenCalledTimes(1)
+      expect(d.swap).not.toHaveBeenCalled()
+      expect(d.send).not.toHaveBeenCalled()
+      // The stage never claimed a swap or a send: their failure copy would say
+      // something may have moved.
+      expect(calls.filter((c) => c.startsWith('stage:'))).toEqual(['stage:checking'])
+    },
+  )
 })
 
 describe('readFundOffer', () => {
@@ -1105,9 +1132,9 @@ describe('readFundOffer', () => {
   })
 
   it('does not ask when the account holds the ALGO', async () => {
-    const rich = snapshot({ main: main({ balance: 3_000_000n }) })
-    const { d } = deps([rich])
-    expect(await readFundOffer(d)).toEqual({ snapshot: rich, usdcPerAlgo: null })
+    const s = snapshot({ main: rich })
+    const { d } = deps([s])
+    expect(await readFundOffer(d)).toEqual({ snapshot: s, usdcPerAlgo: null })
     expect(d.quoteSwap).not.toHaveBeenCalled()
   })
 
@@ -1117,106 +1144,97 @@ describe('readFundOffer', () => {
     expect(d.quoteSwap).not.toHaveBeenCalled()
   })
 
-  it('does not ask for a card that cannot be funded', async () => {
-    const { d } = deps([snapshot({ cardClass: 'foreign' })])
-    expect((await readFundOffer(d)).usdcPerAlgo).toBeNull()
-    expect(d.quoteSwap).not.toHaveBeenCalled()
-  })
-
-  // A top-up from an account just above the refill level needs a swap only
-  // because of its two fees: the rate must be there to price it.
-  it('asks for a set-up card whose top-up alone would need a swap', async () => {
-    const { d } = deps([setUp({ main: main({ balance: 501_000n }) })])
-    expect((await readFundOffer(d)).usdcPerAlgo).toBe(152_255n)
+  // The group a page may end up sending both funds the grant and changes its
+  // operators, four fees in all: with a balance only that one takes under the
+  // refill level, the rate must be there to price it.
+  it.each([
+    [503_999n, true],
+    [504_000n, false],
+  ])('with a set-up grant and a balance of %s, asks: %s', async (balance, asks) => {
+    const { d } = deps([setUp({ main: main({ balance }) })])
+    expect((await readFundOffer(d)).usdcPerAlgo !== null).toBe(asks)
   })
 })
 
-// A Settings top-up's read is pinned to the row's card (./fund-chain). Its
-// refusal after a swap is a fact about the card, not a node that is behind:
-// reading again cannot make the row's card fundable.
+// A Settings top-up's read is pinned to the row's grant (./fund-chain). Its
+// refusal after a swap is a fact about the grant, not a node that is behind:
+// reading again cannot make the row's grant fundable.
 describe('runFunding, a pinned read that refuses after the swap', () => {
-  it.each(['switched-off', 'held', 'foreign', 'closed', 'other-card', 'network'] as const)(
+  it.each(['switched-off', 'network'] as const)(
     'stops at once for %s: one read after the swap, no pause, nothing sent',
     async (reason) => {
-      const refusal = new PinnedCardError(reason)
+      const refusal = new PinnedGrantError(reason)
       let read = 0
       const readSnapshot = vi.fn(async () => {
         read += 1
-        if (read === 1) return snapshot()
+        if (read === 1) return setUp({ main: main({ balance: 501_000n }) })
         throw refusal
       })
-      const { d, calls } = deps([], { readSnapshot })
-      await expect(runFundingAdding(250_000n, CEILING, d)).rejects.toBe(refusal)
+      const { d } = deps([], { readSnapshot })
+      const shown = { algoFromMain: 3_000n, usdcToGrant: 50_000n, swapUsdc: SWAP_USDC }
+      await expect(runFundingAdding(50_000n, shown, d)).rejects.toBe(refusal)
       expect(readSnapshot).toHaveBeenCalledTimes(2)
       expect(d.pause).not.toHaveBeenCalled()
       expect(d.swap).toHaveBeenCalledTimes(1)
       expect(d.send).not.toHaveBeenCalled()
-      // The record made before the swap, and none after it.
-      expect(calls.filter((c) => c === 'record')).toHaveLength(1)
-      expect(calls.indexOf('record')).toBeLessThan(calls.indexOf('stage:swapping'))
     },
   )
 })
 
-// The app holds the card's key and can spend from it between the dialog's
-// read and the send. An amount to add must send that amount, not the gap to
-// a target the dialog worked out from an older balance.
+// The app can spend between the dialog's read and the send. An amount to add
+// must send that amount, not the gap to a target the dialog worked out from an
+// older balance.
 describe('runFundingAdding', () => {
-  const rich = main({ balance: 3_000_000n })
-  // The two fees of a top-up to a set-up card: send-usdc and the card's proof.
-  const shown = (usdcToCard: bigint): FundCeiling => ({
-    algoFromMain: 2_000n,
-    usdcToCard,
+  // A top-up's three fees: the payment, the transfer and the call.
+  const shown = (usdcToGrant: bigint): FundCeiling => ({
+    algoFromMain: 3_000n,
+    usdcToGrant,
     swapUsdc: 0n,
   })
+  const spentTo = (usdcBalance: bigint) => heldGrant({ usdcBalance })
 
-  it('sends exactly the amount when the card holds less at the read than was shown', async () => {
-    // The dialog saw $0.25 in the card; the app spent $0.15 of it since.
-    const spent = setUp({ main: rich, card: { ...SET_UP_CARD, usdc: 100_000n } })
+  it('sends exactly the amount when the grant holds less at the read than was shown', async () => {
+    // The dialog saw $0.25 in the grant; the app spent $0.15 of it since.
+    const spent = setUp({ main: rich, grant: spentTo(100_000n) })
     const { d } = deps([spent])
     expect(await runFundingAdding(50_000n, shown(50_000n), d)).toMatchObject({ kind: 'funded' })
-    const [plan, from] = vi.mocked(d.send).mock.calls[0]
-    expect(plan.usdcFromMain).toBe(50_000n)
-    expect(from).toBe(spent)
+    expect(planSent(d)[0].usdcFromMain).toBe(50_000n)
+    expect(planSent(d)[1]).toBe(spent)
     // The target the dialog would have computed sends more, and is refused.
     const { d: fixed } = deps([spent])
-    expect(await runFunding(300_000n, shown(50_000n), fixed)).toEqual({
+    expect(await run(fixed, 300_000n, shown(50_000n))).toEqual({
       kind: 'refused',
       reason: 'costs-more',
     })
   })
 
-  it('adds to a card not yet opted into USDC as to one holding nothing', async () => {
-    const { d } = deps([snapshot({ main: rich })])
-    expect(await runFundingAdding(250_000n, CEILING, d)).toMatchObject({ kind: 'funded' })
-    expect(vi.mocked(d.send).mock.calls[0][0].usdcFromMain).toBe(250_000n)
+  it('leaves the grant’s operators alone', async () => {
+    const { d } = deps([setUp({ main: rich, grant: heldGrant({ operators: [77n] }) })])
+    expect(await runFundingAdding(50_000n, shown(50_000n), d)).toMatchObject({ kind: 'funded' })
+    expect(planSent(d)[0].calls.map((c) => c.method)).toEqual(['fundGrant'])
   })
 
   it('takes the target from the read after a swap, and sends exactly the amount again', async () => {
     const short = setUp({ main: main({ balance: 501_000n }) })
-    // Bought ALGO in the account; the app spent from the card meanwhile.
+    // Bought ALGO in the account; the app spent from the grant meanwhile.
     const after = setUp({
-      main: main({ balance: 1_002_000n, usdc: RESERVE + 1_000_000n - 152_255n }),
-      card: { ...SET_UP_CARD, usdc: 100_000n },
+      main: main({ balance: 1_003_000n, usdc: RESERVE + 1_000_000n - SWAP_USDC }),
+      grant: spentTo(100_000n),
     })
     const { d } = deps([short, after])
-    const out = await runFundingAdding(50_000n, { ...shown(50_000n), swapUsdc: 152_255n }, d)
+    const out = await runFundingAdding(50_000n, { ...shown(50_000n), swapUsdc: SWAP_USDC }, d)
     expect(out).toMatchObject({ kind: 'funded', snapshot: after })
     expect(d.swap).toHaveBeenCalledTimes(1)
-    const [plan, from] = vi.mocked(d.send).mock.calls[0]
-    expect(plan.usdcFromMain).toBe(50_000n)
-    expect(from).toBe(after)
+    expect(planSent(d)[0].usdcFromMain).toBe(50_000n)
+    expect(planSent(d)[1]).toBe(after)
   })
 
   it('refuses a plan dearer in ALGO than shown, with nothing swapped or sent', async () => {
     const s = setUp({ main: rich })
     const { d } = deps([s])
-    expect(await runFundingAdding(50_000n, { ...shown(50_000n), algoFromMain: 1_999n }, d)).toEqual(
+    expect(await runFundingAdding(50_000n, { ...shown(50_000n), algoFromMain: 2_999n }, d)).toEqual(
       { kind: 'refused', reason: 'costs-more' },
     )
-    // A card already on chain is recorded at the read, as runFunding does;
-    // nothing past that.
-    expect(d.record).toHaveBeenCalledExactlyOnceWith(s)
     expect(d.quoteSwap).not.toHaveBeenCalled()
     expect(d.swap).not.toHaveBeenCalled()
     expect(d.send).not.toHaveBeenCalled()
@@ -1224,8 +1242,8 @@ describe('runFundingAdding', () => {
 
   it('refuses a swap dearer than shown, with nothing swapped or sent', async () => {
     const short = setUp({ main: main({ balance: 501_000n }) })
-    const { d } = deps([short], { quoteSwap: vi.fn(async () => swapCeilingUsdc(152_255n) + 1n) })
-    expect(await runFundingAdding(50_000n, { ...shown(50_000n), swapUsdc: 152_255n }, d)).toEqual({
+    const { d } = deps([short], { quoteSwap: vi.fn(async () => swapCeilingUsdc(SWAP_USDC) + 1n) })
+    expect(await runFundingAdding(50_000n, { ...shown(50_000n), swapUsdc: SWAP_USDC }, d)).toEqual({
       kind: 'refused',
       reason: 'costs-more',
     })
@@ -1240,7 +1258,6 @@ describe('runFundingAdding', () => {
       kind: 'refused',
       reason: 'over-max',
     })
-    expect(d.swap).not.toHaveBeenCalled()
     expect(d.send).not.toHaveBeenCalled()
     expect(await runFundingAdding(1_000_000n, shown(1_000_000n), d)).toMatchObject({
       kind: 'funded',
@@ -1248,8 +1265,7 @@ describe('runFundingAdding', () => {
   })
 
   it('refuses any amount from an account with nothing it can spend, and signs nothing', async () => {
-    const broke = setUp({ main: main({ balance: 3_000_000n, usdc: RESERVE }) })
-    const { d } = deps([broke])
+    const { d } = deps([setUp({ main: main({ balance: 3_000_000n, usdc: RESERVE }) })])
     expect(await runFundingAdding(1n, shown(1n), d)).toEqual({ kind: 'refused', reason: 'no-usdc' })
     expect(d.swap).not.toHaveBeenCalled()
     expect(d.send).not.toHaveBeenCalled()

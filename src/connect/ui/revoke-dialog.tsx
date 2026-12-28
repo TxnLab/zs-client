@@ -1,7 +1,7 @@
-// The confirm before an app is switched off: the one step in Settings → App
-// accounts that spends the user's ALGO on a record that never comes back. A
-// dialog, not a passkey prompt (the plan's decision): nothing here hands a
-// key out, and every transaction pays the user's own account or the record.
+// The confirm before an app is switched off, for a grant and for an account an
+// earlier version gave it: it can't be undone. A dialog, not a passkey prompt:
+// nothing here hands a key out, and every transaction pays the user's own
+// account, or the record an old account's switch-off leaves.
 
 import {
   AlertDialog,
@@ -14,23 +14,20 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 
-import { CONTROL_LABEL, switchOffCopy } from '../app-row-copy'
-import type { AppRow } from '../app-rows'
+import { CONTROL_LABEL, type SwitchOffCopy } from '../app-row-copy'
 
 export function RevokeDialog({
   open,
   onOpenChange,
-  originLabel,
-  row,
+  copy,
   onConfirm,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
-  originLabel: string
-  row: AppRow | null
+  /** Null while its row has not been read. */
+  copy: SwitchOffCopy | null
   onConfirm: () => void
 }) {
-  const copy = row ? switchOffCopy(originLabel, row) : null
   return (
     <AlertDialog open={open && copy !== null} onOpenChange={onOpenChange}>
       <AlertDialogContent className="sm:max-w-115" data-testid="revoke-dialog">

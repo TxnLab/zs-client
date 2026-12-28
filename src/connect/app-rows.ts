@@ -1,7 +1,8 @@
 /**
- * What Settings → App accounts shows for each app this device has a record of,
- * and what an account move checks before it starts (./move-gate). No React:
- * the rules for what a read means live here, where a test can pin each one.
+ * What Settings → App accounts shows for each account an earlier version gave
+ * an app and this device has a record of, and what an account move checks of
+ * them before it starts (./move-gate). No React: the rules for what a read
+ * means live here, where a test can pin each one. Grants are in ./grant-rows.
  *
  * A row's state is the one a revoke plans from (./revoke `rowStateOf`, over the
  * same `RevokeSnapshot`), so the button a row offers and what the run then does
@@ -13,7 +14,8 @@ import type { Network } from '../algorand/algod'
 import { resolveUsdcAssetId } from '../algorand/escrow'
 import { VaultRequestError } from '../auth/session-client'
 import { resolveEscrowAppId } from '../algorand/escrow-app-id'
-import { listConnectApps, type ConnectApp } from './app-store'
+import type { EncryptionCodec } from '../persistence/codec'
+import { listConnected, type ConnectApp } from './app-store'
 import { classifyCard } from './card-state'
 import {
   checkedMinFee,
@@ -150,6 +152,24 @@ export interface AppEntriesClient {
   connectKeys(origin: string, generation: number, slot?: AppEntriesSlot): Promise<GenerationKeys>
 }
 
+/** The codec the account's list on this device is sealed with, its key in `slot`. */
+export async function storeCodec(
+  client: Pick<AppEntriesClient, 'derive' | 'status'>,
+  mainAddress: string,
+  slot: AppEntriesSlot = 'primary',
+): Promise<EncryptionCodec> {
+  if (slot === 'primary') return (await connectCodecs(client, mainAddress)).store
+  return auxiliaryStoreCodec(
+    {
+      derive: (info) => client.derive(info, 'auxiliary'),
+      status: async () => ({
+        auxiliaryPublicKey: (await client.status()).auxiliaryPublicKey ?? null,
+      }),
+    },
+    mainAddress,
+  )
+}
+
 /**
  * The device's records for the account `mainAddress`, on `network`, with each
  * card checked against what that account derives. `slot: 'auxiliary'` reads
@@ -165,18 +185,9 @@ export async function loadAppEntries(args: {
 }): Promise<AppEntry[]> {
   const { client, mainAddress, credentialId, network } = args
   const aux = args.slot === 'auxiliary'
-  const codec = aux
-    ? await auxiliaryStoreCodec(
-        {
-          derive: (info) => client.derive(info, 'auxiliary'),
-          status: async () => ({
-            auxiliaryPublicKey: (await client.status()).auxiliaryPublicKey ?? null,
-          }),
-        },
-        mainAddress,
-      )
-    : (await connectCodecs(client, mainAddress)).store
-  const apps = (await listConnectApps(credentialId, codec)).filter((a) => a.network === network)
+  const codec = await storeCodec(client, mainAddress, args.slot)
+  const { cards } = await listConnected(credentialId, codec)
+  const apps = cards.filter((a) => a.network === network)
   const entries: AppEntry[] = []
   for (const app of apps) {
     // Per row: one record the worker refuses (an origin its derivation

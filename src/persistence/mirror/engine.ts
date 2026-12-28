@@ -36,6 +36,7 @@ import {
 import { S3Backend, type S3MirrorConfig } from './backends/s3/index.ts'
 import type { S3ProviderId } from './backends/s3/providers.ts'
 import { testS3Connection, type S3ConnectionTest } from './backends/s3/setup.ts'
+import { companionFiles, type MirrorCompanion } from './companion.ts'
 import { detectProvider, type SyncProvider } from './provider-detect.ts'
 import { runPullPass, type PullContext } from './pull.ts'
 import { mintTombstoneStamp, runPushPass, type ChangedRegisters, type PushContext } from './push.ts'
@@ -82,6 +83,17 @@ interface EngineState {
 }
 
 let engine: EngineState | null = null
+
+// Outside EngineState: what registers it is loaded by itself, before or after
+// the engine is installed, and the engine is installed again whenever a codec
+// is derived again.
+let companion: MirrorCompanion | null = null
+let companionDirty = false
+/**
+ * The sync under way. `live` is false once it is for a companion or a target
+ * that is no longer the one: such a one that hangs holds up no other's.
+ */
+let companionRun: { live: () => boolean } | null = null
 
 function now(): number {
   return Date.now()
@@ -233,6 +245,49 @@ async function whenUsable(state: EngineState, timeoutMs = 2_000): Promise<boolea
 
 // ─── Passes ─────────────────────────────────────────────────────────
 
+/**
+ * The companion's part of a pass: when it has something to send, and on the
+ * passes that read every peer (`full`). It reads a file per device, so a timer
+ * tick leaves it out unless another tab has saved something for it, and the
+ * push after a chat turn always does.
+ *
+ * No pass waits for it, and it never throws. The chats have synced by now: a
+ * failure here must not say they haven't, and one that never settles must not
+ * keep them from syncing again. What failed is tried again on the next pass.
+ */
+async function syncCompanion(
+  state: EngineState,
+  backend: MirrorBackend,
+  options: { pull: boolean; full: boolean },
+): Promise<void> {
+  const current = companion
+  if (current === null) return
+  if (companionRun?.live()) {
+    // The one under way may have read the peers already.
+    if (options.full) companionDirty = true
+    return
+  }
+  const live = () => companion === current && state.backend === backend && !state.disposed
+  const run = { live }
+  companionRun = run
+  try {
+    if (!options.full && !companionDirty && !(options.pull && (await current.changed()))) return
+    // Moved to another target while it asked: what is dirty is now that one's.
+    if (!live()) return
+    companionDirty = false
+    const ctx = { codec: state.mirrorCodec, backend, deviceId: state.deviceId, live }
+    await current.sync(companionFiles(ctx, current.dir))
+  } catch (err) {
+    if (companion === current) companionDirty = true
+    // Cut off by a disconnect, it did not fail.
+    if (!live()) return
+    // The name alone, as in `pause`: a message can carry a path.
+    console.warn('[zs/mirror] companion not synced', err instanceof Error ? err.name : 'Error')
+  } finally {
+    if (companionRun === run) companionRun = null
+  }
+}
+
 async function runPass(
   state: EngineState,
   options: { pull: boolean; useHeadSeqSkip?: boolean; deepVerify?: boolean } = {
@@ -310,6 +365,10 @@ async function runPass(
         state.hooks.onIngested(touched, removed)
       }
     }
+    void syncCompanion(state, backend, {
+      pull: options.pull,
+      full: options.pull && !options.useHeadSeqSkip,
+    })
     // Count what this device has actually published, so an empty folder is
     // reported as empty instead of as "Up to date".
     let conversations = 0
@@ -837,6 +896,30 @@ export function noteDirty(kind: 'conv' | 'msg', id: string, changed?: ChangedReg
     state.dirtyMessages.add(id)
   }
   schedulePush(state)
+}
+
+/**
+ * Has the mirror carry `next` beside the chats (./companion), starting with a
+ * pass if a target is connected. Returns what stops it, which does nothing once
+ * another has taken its place.
+ */
+export function setMirrorCompanion(next: MirrorCompanion): () => void {
+  companion = next
+  noteCompanionDirty()
+  return () => {
+    if (companion !== next) return
+    companion = null
+    companionDirty = false
+  }
+}
+
+/** The companion has something to send. */
+export function noteCompanionDirty(): void {
+  if (companion === null) return
+  companionDirty = true
+  // A pass is due anyway with a chat write or a deletion waiting, and starting
+  // the wait again here would drop the deletion's pull.
+  if (engine?.backend && !engine.pushTimer) schedulePush(engine)
 }
 
 /**

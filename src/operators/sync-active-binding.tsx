@@ -17,10 +17,10 @@ import {
 import { setAffordabilitySnapshot, setCatalogSnapshot } from './dispatch-candidates.ts'
 import { usePrivacyEnabled } from './privacy-config.ts'
 import { resolveRepresentativeRow } from './representative-model.ts'
-import { useOnlyFavorites } from './routing-prefs.ts'
+import { useAllowStaging, useOnlyFavorites } from './routing-prefs.ts'
 import { pickRerunBinding } from '../chat/lightbox-edit-binding.ts'
 import { useAffordability } from '../chat/model-affordability.ts'
-import { catalogToRelayPool } from './selection-adapter.ts'
+import { catalogToRelayPool, filterStaging } from './selection-adapter.ts'
 import { ROUTE_BINDINGS, type Route } from '../router/config/routes.ts'
 import type { UniqueModelRow } from './catalog.ts'
 
@@ -46,6 +46,7 @@ export function SyncActiveOperatorBinding() {
   // Runtime privacy toggle (Settings → IP Privacy). Drives whether the relay
   // pool is populated; a runtime flip re-runs the pool sync below.
   const privacyEnabled = usePrivacyEnabled()
+  const allowStaging = useAllowStaging()
   // Restrict Auto's picks to models the user can afford (free-only at $0).
   const afford = useAffordability()
 
@@ -58,13 +59,16 @@ export function SyncActiveOperatorBinding() {
   // Both MUST be the full set (catalog.rows is one row per node,
   // including not-yet-probed / incompatible ones) so failover can reach any
   // peer and selectRelay's cold-start fallback can pick a relay before any
-  // probe lands. `privacyEnabled` is in the deps so a runtime toggle flip
-  // re-fills (off→on) or clears (on→off) the pool immediately, rather than
-  // waiting on the next catalog tick.
+  // probe lands. The one exception is the relay pool's staging nodes, left out
+  // unless the user allows them, as the SDK leaves them out of its own pool.
+  // Both toggles are in the deps so a flip re-fills or clears the pool
+  // immediately, rather than waiting on the next catalog tick.
   useEffect(() => {
     setCatalogSnapshot(catalog.rows)
-    setRelayOperators(privacyEnabled ? catalogToRelayPool(catalog.rows) : [])
-  }, [catalog.rows, privacyEnabled])
+    setRelayOperators(
+      privacyEnabled ? catalogToRelayPool(filterStaging(catalog.rows, allowStaging)) : [],
+    )
+  }, [catalog.rows, privacyEnabled, allowStaging])
 
   // Keep the non-React Auto failover cascade's affordability filter in sync with
   // the resolver's (both restrict Auto to free models at $0).

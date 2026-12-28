@@ -20,7 +20,7 @@ import { killLegSender, type KillPlan, type SweepPlan } from './revoke-plan'
  * (./group-watch), and no wider, so once they have passed one that did not
  * confirm never will, and the next attempt cannot meet it landing late.
  *
- * Not imported from ./fund-group, though equal to its window: that module
+ * Not imported from ./grant-send, though equal to its window: that module
  * reaches the app's build-time config, and the dev script
  * (scripts/connect-revoke.ts) builds these groups under plain Node.
  */

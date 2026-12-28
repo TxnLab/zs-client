@@ -1,50 +1,65 @@
 /**
- * Funding an origin's card when the user approves: what the approval will
- * cost, and the order its checks and its two on-chain steps run in.
+ * Funding a grant when the user approves a site, tops a grant up or makes one
+ * for an agent of their own: what it will cost, and the order its checks and
+ * its on-chain steps run in.
  *
- * The app holds the card's key. Between two approvals it can withdraw the
- * card's pool, close its opt-ins and spend its float, and the next approval
- * then pays for that setup again. So what leaves the user's account is worked
- * out from chain at approval time, shown before the click, and refused if it
- * has grown since.
+ * The site can spend from its grant at any time, and its tickets come and go.
+ * So what leaves the user's account is worked out from chain at approval time,
+ * shown before the click, and refused if it has grown since.
  *
- * The device's record of the card is written, and the group's note sealed,
+ * The device's record of the grant is written, and the group's note sealed,
  * before anything is signed, the setup swap included. A crash after a
- * signature must not leave a funded card that no list on this device shows,
- * and the record's own failures (deriving its keys, sealing, IndexedDB) all
- * come before a swap is signed, when stopping still costs nothing.
+ * signature must not leave a grant no list on this device can name, and the
+ * record's own failures (deriving its keys, sealing, IndexedDB) all come
+ * before a swap is signed, when stopping still costs nothing.
  *
  * No I/O here: the reads, the record, the swap and the send arrive as
  * `FundDeps` (./fund-chain).
  */
-import type { PayerDeposit } from '@txnlab/zerosignal'
+import type { OwnedGrantTicket } from '@txnlab/zerosignal'
 
 import type { Network } from '../algorand/algod'
 import { AUTOSWAP_LOW_TRIGGER_MICROALGOS, AUTOSWAP_TARGET_MICROALGOS } from '../funding/convert'
 import { checkUsdcOut, maxTargetUsdc } from './allowance'
-import { cardFundable, type CardClass } from './card-state'
 import type { AccountSnapshot } from './chain'
-import { planCardFunding, type CardFundingPlan } from './fund-plan'
-import { GenerationWalkError } from './generation'
+import {
+  type GrantFundingPlan,
+  type GrantSetup,
+  type SiteGrant,
+  planGrantFunding,
+} from './grant-plan'
+import { GroupRejectedError } from './send-group'
 import type { SwapRef, SwapVerdict } from './swap-watch'
 
 /** Everything a fund is planned from, read together. */
 export interface FundSnapshot {
   network: Network
-  generation: number
   main: AccountSnapshot
-  card: AccountSnapshot
-  cardClass: CardClass
-  /** The card's prepaid pool in the escrow app. */
-  deposit: PayerDeposit
+  grant: SiteGrant
+  /** How the grant is made or kept; absent for a site's. */
+  setup?: GrantSetup
+  /** The lease the group carries: a site's is one for all of its (./grant-key). */
+  lease: Uint8Array
   ticketMbr: bigint
-  quotaDue: bigint
   minFee: bigint
   algoUsdPrice: number | null
+  /**
+   * The grant's open tickets no node answered, past their deadline. The site's
+   * key holds nothing to refund them with, and each keeps its price and one of
+   * the site's four slots until someone does, so an approval does.
+   */
+  stuck: readonly OwnedGrantTicket[]
+}
+
+/** USDC the site's grant holds free of open tickets. */
+export function heldUsdc(s: Pick<FundSnapshot, 'grant'>): bigint {
+  return s.grant.held?.usdcBalance ?? 0n
 }
 
 export interface Funding {
-  plan: CardFundingPlan
+  plan: GrantFundingPlan
+  /** ALGO that leaves the account in all: the group's, and a fee for each refund. */
+  algoFromMain: bigint
   /** ALGO a swap must buy before the group can be sent; 0 when none is needed. */
   swapAlgo: bigint
 }
@@ -59,24 +74,30 @@ export interface Funding {
  * swap is sized as that refill is: to the autoswap's target, with this
  * group's ALGO on top.
  */
-export function deriveFunding(s: FundSnapshot, targetUsdc: bigint): Funding {
-  const plan = planCardFunding({
-    card: s.card,
-    deposit: s.deposit,
+export function deriveFunding(
+  s: FundSnapshot,
+  targetUsdc: bigint,
+  operators: readonly bigint[] | null,
+): Funding {
+  const plan = planGrantFunding({
+    grant: s.grant,
+    ...(s.setup !== undefined && { setup: s.setup }),
+    operators,
     ticketMbr: s.ticketMbr,
-    quotaDue: s.quotaDue,
     minFee: s.minFee,
     targetUsdc,
   })
-  if (plan.algoFromMain === 0n) return { plan, swapAlgo: 0n }
+  const algoFromMain = plan.algoFromMain + BigInt(s.stuck.length) * s.minFee
+  // Refunds alone are worth no swap: they are tried, and may wait.
+  if (plan.calls.length === 0) return { plan, algoFromMain, swapAlgo: 0n }
   const floor =
     s.main.minBalance > AUTOSWAP_LOW_TRIGGER_MICROALGOS
       ? s.main.minBalance
       : AUTOSWAP_LOW_TRIGGER_MICROALGOS
-  if (s.main.balance - plan.algoFromMain >= floor) return { plan, swapAlgo: 0n }
+  if (s.main.balance - algoFromMain >= floor) return { plan, algoFromMain, swapAlgo: 0n }
   const want =
-    (floor > AUTOSWAP_TARGET_MICROALGOS ? floor : AUTOSWAP_TARGET_MICROALGOS) + plan.algoFromMain
-  return { plan, swapAlgo: want - s.main.balance }
+    (floor > AUTOSWAP_TARGET_MICROALGOS ? floor : AUTOSWAP_TARGET_MICROALGOS) + algoFromMain
+  return { plan, algoFromMain, swapAlgo: want - s.main.balance }
 }
 
 // The quote is a rate from a small probe, scaled up. Asking for this much more
@@ -101,13 +122,13 @@ const SWAP_DRIFT_BPS = 500n
 /**
  * What the user was shown before approving: the most this approval may take
  * from their account, each figure on its own. All three can grow between the
- * page's read and the click. The USDC to the card is the one an app can push
- * furthest: it holds the card's key, and emptying the card just before the
- * click would turn a top-up of a cent into one of the whole target.
+ * page's read and the click. The USDC to the grant is the one a site can push
+ * furthest: spending the grant just before the click would turn a top-up of a
+ * cent into one of the whole target.
  */
 export interface FundCeiling {
   algoFromMain: bigint
-  usdcToCard: bigint
+  usdcToGrant: bigint
   swapUsdc: bigint
 }
 
@@ -123,8 +144,8 @@ export function swapWithinCeiling(usdcIn: bigint, shown: bigint): boolean {
   return usdcIn * BPS <= shown * (BPS + SWAP_DRIFT_BPS)
 }
 
-function planWithinCeiling(plan: CardFundingPlan, ceiling: FundCeiling): boolean {
-  return plan.algoFromMain <= ceiling.algoFromMain && plan.usdcFromMain <= ceiling.usdcToCard
+function withinCeiling(f: Funding, ceiling: FundCeiling): boolean {
+  return f.algoFromMain <= ceiling.algoFromMain && f.plan.usdcFromMain <= ceiling.usdcToGrant
 }
 
 /** What an approval for `targetUsdc` would do, for the page to show. */
@@ -133,12 +154,12 @@ export interface FundingPrice extends Funding {
   swapUsdc: bigint
   /** ALGO the swap is expected to buy; 0 with no swap. */
   swapAlgoBought: bigint
-  /** USDC that leaves the account in all: to the card, and into the swap. */
+  /** USDC that leaves the account in all: to the grant, and into the swap. */
   usdcFromMain: bigint
   /**
    * The change in the account's own ALGO: what the swap buys less what the
-   * group takes. Negative when the account ends with less ALGO, positive when
-   * the swap also tops its own float up.
+   * approval takes. Negative when the account ends with less ALGO, positive
+   * when the swap also tops its own float up.
    */
   algoChange: bigint
   /** The highest target this account can fund. */
@@ -147,28 +168,46 @@ export interface FundingPrice extends Funding {
   refusal: SnapshotRefusal | null
 }
 
+/** The ceiling an approval at this price is held to: what the page showed. */
+export function ceilingOf(price: FundingPrice): FundCeiling {
+  return {
+    algoFromMain: price.algoFromMain,
+    usdcToGrant: price.plan.usdcFromMain,
+    swapUsdc: price.swapUsdc,
+  }
+}
+
+/**
+ * Operators no grant names, since no operator has this id: with them the plan
+ * is the dearest one, which also changes the list. What a page prices by until
+ * the user has picked any.
+ */
+export const OTHER_OPERATORS: readonly bigint[] = [0xffff_ffff_ffff_ffffn]
+
 /**
  * Prices an approval from a snapshot. `usdcPerAlgo` is the router's rate, or
  * null when it was not asked (off mainnet, where there is no swap to price).
+ * `operators` null leaves the grant's as they are.
  */
 export function priceFunding(
   s: FundSnapshot,
   usdcPerAlgo: bigint | null,
   targetUsdc: bigint,
+  operators: readonly bigint[] | null,
 ): FundingPrice {
-  const funding = deriveFunding(s, targetUsdc)
+  const funding = deriveFunding(s, targetUsdc, operators)
   const price = (swapAlgo: bigint) =>
     swapAlgo > 0n && usdcPerAlgo !== null ? usdcForAlgo(paddedSwapAlgo(swapAlgo), usdcPerAlgo) : 0n
   const swapUsdc = price(funding.swapAlgo)
-  const held = s.card.usdc ?? 0n
+  const held = heldUsdc(s)
   // The maximum, and the page's own over-max refusal, allow for the dearest
   // approval the ceilings would still let through: a group that sends USDC,
   // and a swap at the top of its drift. A target the page offers must not be
   // refused at Approve for a fee or a tick in the rate.
   const max = maxTargetUsdc({
     mainUsdc: s.main.usdc,
-    cardUsdc: held,
-    swapUsdc: swapCeilingUsdc(price(deriveFunding(s, held + 1n).swapAlgo)),
+    heldUsdc: held,
+    swapUsdc: swapCeilingUsdc(price(deriveFunding(s, held + 1n, OTHER_OPERATORS).swapAlgo)),
     algoUsdPrice: s.algoUsdPrice,
   })
   const swapAlgoBought = swapUsdc > 0n ? paddedSwapAlgo(funding.swapAlgo) : 0n
@@ -177,24 +216,20 @@ export function priceFunding(
     swapUsdc,
     swapAlgoBought,
     usdcFromMain: funding.plan.usdcFromMain + swapUsdc,
-    algoChange: swapAlgoBought - funding.plan.algoFromMain,
+    algoChange: swapAlgoBought - funding.algoFromMain,
     maxTargetUsdc: max,
     refusal: refusalFromSnapshot(s, funding, swapCeilingUsdc(swapUsdc)),
   }
 }
 
 export type FundRefusal =
-  /** The card is rekeyed to the user's own account: revoked in all but record. */
-  | 'card-killed'
-  /** The card is rekeyed to a key that is neither the app's nor the user's. */
-  | 'card-foreign'
   /** The account is short of ALGO and this network has no swap to buy it. */
   | 'needs-algo'
   | 'no-usdc'
   | 'over-max'
   /** The approval would cost more than the user was shown. */
   | 'costs-more'
-  /** Another account, or another card, since the first read. */
+  /** Another account since the first read. */
   | 'account-changed'
 
 /** The refusals one read can show; the other two take a second read to see. */
@@ -202,8 +237,8 @@ export type SnapshotRefusal = Exclude<FundRefusal, 'costs-more' | 'account-chang
 
 /**
  * The session's account is not the one this approval was opened for: another
- * tab signed in as someone else. Thrown by the read (./fund-chain), which
- * would otherwise walk another account's tombstones as this account's.
+ * tab signed in as someone else. Thrown by the read (./fund-chain), whose keys
+ * would otherwise be another account's.
  */
 export class AccountChangedError extends Error {
   constructor() {
@@ -212,24 +247,17 @@ export class AccountChangedError extends Error {
   }
 }
 
-function cardRefusal(cardClass: CardClass): 'card-killed' | 'card-foreign' | null {
-  if (cardClass === 'killed') return 'card-killed'
-  return cardFundable(cardClass) ? null : 'card-foreign'
-}
-
 /** What a snapshot alone says Approve would refuse, for the page to show early. */
 function refusalFromSnapshot(
   s: FundSnapshot,
   f: Funding,
   swapUsdc: bigint,
 ): SnapshotRefusal | null {
-  const card = cardRefusal(s.cardClass)
-  if (card !== null) return card
-  if (f.plan.legs.length === 0) return null
+  if (f.plan.calls.length === 0) return null
   if (f.swapAlgo > 0n && s.network !== 'mainnet') return 'needs-algo'
   const verdict = checkUsdcOut({
     mainUsdc: s.main.usdc,
-    usdcToCard: f.plan.usdcFromMain,
+    usdcToGrant: f.plan.usdcFromMain,
     swapUsdc,
     algoUsdPrice: s.algoUsdPrice,
   })
@@ -264,7 +292,7 @@ export class QuoteFailedError extends Error {
 
 /**
  * The setup swap landed, but the account could not be read at or past the
- * round it landed in, so nothing was sent to the card. The cause is the last
+ * round it landed in, so nothing was sent to the grant. The cause is the last
  * read that failed, when one did.
  */
 export class AfterSwapReadError extends Error {
@@ -282,10 +310,10 @@ export interface FundDeps {
   /** USDC the router wants for `algo` µALGO. Only ever called on mainnet. */
   quoteSwap(algo: bigint): Promise<bigint>
   /**
-   * Record the snapshot's card on this device and seal the note its group
-   * carries. Resolves only once the record is durable.
+   * Record the snapshot's grant on this device and seal the note its group
+   * carries, if it carries one. Resolves only once the record is durable.
    */
-  record(snapshot: FundSnapshot): Promise<{ note: Uint8Array }>
+  record(snapshot: FundSnapshot): Promise<{ note: Uint8Array | null }>
   /**
    * Swap `usdcIn` for ALGO; must fail, before signing, on a quote under
    * `minAlgo`. Calls `onSigned` once the swap is signed and before it is
@@ -301,10 +329,12 @@ export interface FundDeps {
   watchSwap(ref: SwapRef, network: Network): Promise<SwapVerdict>
   /**
    * Send the group and wait for it to confirm. The note is `record`'s, so a
-   * group cannot be sent for a card this device has not recorded.
+   * group cannot be sent for a grant this device has not recorded.
    */
-  send(plan: CardFundingPlan, snapshot: FundSnapshot, note: Uint8Array): Promise<void>
-  /** Wait this long. Only between the reads after a swap. */
+  send(plan: GrantFundingPlan, snapshot: FundSnapshot, note: Uint8Array | null): Promise<void>
+  /** Refund the snapshot's stuck tickets. Never throws: one left can wait for the next. */
+  refundStuck(snapshot: FundSnapshot): Promise<void>
+  /** Wait this long. Only between reads. */
   pause(ms: number): Promise<void>
   onStage?(stage: FundStage): void
 }
@@ -319,40 +349,32 @@ export const SWAP_SETTLE_READS = 4
 export const SWAP_SETTLE_PAUSE_MS = 3_000
 
 /**
- * Why a read held to one card (./fund-chain's `pin`) refused what it found.
- * A Settings top-up is for the row's card on the row's network, and no other:
- * the popup's walk would move on to whatever generation is live now.
+ * How many times a group that makes a grant is sent, and how long before the
+ * chain is read again for the next. It names the number the contract gives out
+ * next, and is refused whole when another owner's grant takes that first.
  */
+export const CREATE_ATTEMPTS = 3
+export const CREATE_RETRY_PAUSE_MS = 3_000
+
+/** Why a read held to one grant (./fund-chain's `pin`) refused what it found. */
 export type PinRefusal =
   /** The algod setting serves another network than the row's. */
   | 'network'
-  /** A later generation is live: the row's has been switched off. */
+  /** The site can no longer spend from the row's grant, or it is gone. */
   | 'switched-off'
-  /** The live card is not the row's, and no switch-off explains it. */
-  | 'other-card'
-  /** The row's card is rekeyed to the user's own account. */
-  | 'held'
-  /** The row's card is rekeyed to a key that is neither the app's nor the user's. */
-  | 'foreign'
-  /** The app closed the row's card. */
-  | 'closed'
 
-export class PinnedCardError extends Error {
+export class PinnedGrantError extends Error {
   readonly reason: PinRefusal
   constructor(reason: PinRefusal) {
-    super(`not the pinned card: ${reason}`)
-    this.name = 'PinnedCardError'
+    super(`not the pinned grant: ${reason}`)
+    this.name = 'PinnedGrantError'
     this.reason = reason
   }
 }
 
 /** A failed read that reading again cannot change. */
 function readIsFinal(err: unknown): boolean {
-  return (
-    err instanceof AccountChangedError ||
-    err instanceof GenerationWalkError ||
-    err instanceof PinnedCardError
-  )
+  return err instanceof AccountChangedError || err instanceof PinnedGrantError
 }
 
 /**
@@ -401,50 +423,48 @@ export async function readFundOffer(
   deps: Pick<FundDeps, 'readSnapshot' | 'quoteSwap'>,
 ): Promise<FundOffer> {
   const snapshot = await deps.readSnapshot()
-  const dearest = deriveFunding(snapshot, (snapshot.card.usdc ?? 0n) + 1n)
-  const swaps =
-    cardFundable(snapshot.cardClass) && dearest.swapAlgo > 0n && snapshot.network === 'mainnet'
+  const dearest = deriveFunding(snapshot, heldUsdc(snapshot) + 1n, OTHER_OPERATORS)
+  const swaps = dearest.swapAlgo > 0n && snapshot.network === 'mainnet'
   return { snapshot, usdcPerAlgo: swaps ? await deps.quoteSwap(ONE_ALGO) : null }
 }
 
 export type FundOutcome =
   /** `plan` is the group that was sent, for the page to say what went. */
-  | { kind: 'funded'; snapshot: FundSnapshot; plan: CardFundingPlan }
-  /** The card already had everything; nothing was signed. */
+  | { kind: 'funded'; snapshot: FundSnapshot; plan: GrantFundingPlan }
+  /** The grant already had everything; no group was signed. */
   | { kind: 'nothing-to-send'; snapshot: FundSnapshot }
   | { kind: 'refused'; reason: FundRefusal }
 
 const refused = (reason: FundRefusal): FundOutcome => ({ kind: 'refused', reason })
 
 /**
- * Brings the card to `targetUsdc`. Nothing is signed until every check has
- * passed on a fresh read; a throw from a dep passes through.
+ * Brings the site's grant to `targetUsdc`, paying `operators`, and makes it if
+ * the site has none. Nothing is signed until every check has passed on a fresh
+ * read; a throw from a dep passes through.
  *
- * A card already on chain is recorded straight after the first read, before
- * any refusal: it may hold money from an earlier approval, perhaps on another
- * device, and a reconnect or a refused approval is this device's chance to
- * learn of it. An empty card is recorded only once it is about to be signed
- * for, so an approval refused at its checks writes nothing. Once per call:
- * after a swap, the unchanged card address pins the same card, origin and
- * generation the record was made for.
+ * A grant already on chain is recorded straight after the first read, before
+ * any refusal: it may have been made on another device, and a reconnect or a
+ * refused approval is this device's chance to learn its site's name. A new one
+ * is recorded only once it is about to be signed for, so an approval refused
+ * at its checks writes nothing.
  *
  * So a device that cannot write its list cannot approve at all, a reconnect
- * that sends nothing included, and such a failure is reported ahead of a
- * card's own refusal: handing out a key for a card this device cannot list is
- * what the record exists to prevent.
+ * that sends nothing included: handing out a key for a grant this device can
+ * then only show by number is what the record exists to prevent.
  */
 export function runFunding(
   targetUsdc: bigint,
+  operators: readonly bigint[],
   ceiling: FundCeiling,
   deps: FundDeps,
 ): Promise<FundOutcome> {
-  return fund(() => targetUsdc, ceiling, deps)
+  return fund(() => targetUsdc, operators, ceiling, deps)
 }
 
 /**
- * Adds `addUsdc` to the card: runFunding, with the target taken from each
- * read it plans from, the one after a swap included. The app holds the card's
- * key and can spend from it between the dialog's read and the send; a fixed
+ * Adds `addUsdc` to the grant and leaves its operators alone: runFunding, with
+ * the target taken from each read it plans from, the one after a swap
+ * included. The site can spend between the dialog's read and the send; a fixed
  * target would then send more than the user typed, or be refused for it.
  */
 export function runFundingAdding(
@@ -452,30 +472,50 @@ export function runFundingAdding(
   ceiling: FundCeiling,
   deps: FundDeps,
 ): Promise<FundOutcome> {
-  return fund((s) => (s.card.usdc ?? 0n) + addUsdc, ceiling, deps)
+  return fund((s) => heldUsdc(s) + addUsdc, null, ceiling, deps)
 }
 
 async function fund(
   targetOf: (s: FundSnapshot) => bigint,
+  operators: readonly bigint[] | null,
   ceiling: FundCeiling,
   deps: FundDeps,
 ): Promise<FundOutcome> {
   deps.onStage?.('checking')
   let s = await deps.readSnapshot()
-  let f = deriveFunding(s, targetOf(s))
+  let f = deriveFunding(s, targetOf(s), operators)
 
-  let note: Uint8Array | null = null
-  const recorded = async (snapshot: FundSnapshot): Promise<Uint8Array> => {
-    if (note === null) note = (await deps.record(snapshot)).note
-    return note
+  let sealed: { grantId: string; note: Uint8Array | null } | null = null
+  // Once per grant: only a create that lost its number changes which.
+  const recorded = async (snapshot: FundSnapshot): Promise<Uint8Array | null> => {
+    if (sealed?.grantId !== snapshot.grant.id) {
+      sealed = { grantId: snapshot.grant.id, note: (await deps.record(snapshot)).note }
+    }
+    return sealed.note
   }
-  if (s.cardClass !== 'empty') await recorded(s)
+  const nothingToSend = async (snapshot: FundSnapshot): Promise<FundOutcome> => {
+    // The app can leave another request stuck between the page's read and this
+    // one. Its refund waits, rather than cost more than was shown.
+    if (f.algoFromMain <= ceiling.algoFromMain) await deps.refundStuck(snapshot)
+    return { kind: 'nothing-to-send', snapshot }
+  }
+  // Plans again from a later read. Null when the group can go.
+  const replan = async (next: FundSnapshot): Promise<FundOutcome | null> => {
+    s = next
+    f = deriveFunding(s, targetOf(s), operators)
+    if (f.plan.calls.length === 0) return nothingToSend(s)
+    if (!withinCeiling(f, ceiling)) return refused('costs-more')
+    // One swap per approval. If it bought too little for the group to land at
+    // all, stop here: the ALGO it did buy stays in the account.
+    if (s.main.balance - f.algoFromMain < s.main.minBalance) return refused('needs-algo')
+    return null
+  }
+  if (s.grant.held !== null) await recorded(s)
 
-  const card = cardRefusal(s.cardClass)
-  if (card !== null) return refused(card)
-  if (f.plan.legs.length === 0) return { kind: 'nothing-to-send', snapshot: s }
-  if (!planWithinCeiling(f.plan, ceiling)) return refused('costs-more')
+  if (f.plan.calls.length === 0) return nothingToSend(s)
+  if (!withinCeiling(f, ceiling)) return refused('costs-more')
 
+  let swapRound: bigint | null = null
   if (f.swapAlgo > 0n) {
     // Off mainnet the router's quote and swap are stand-ins that move nothing.
     if (s.network !== 'mainnet') return refused('needs-algo')
@@ -483,7 +523,7 @@ async function fund(
     if (!swapWithinCeiling(usdcIn, ceiling.swapUsdc)) return refused('costs-more')
     const verdict = checkUsdcOut({
       mainUsdc: s.main.usdc,
-      usdcToCard: f.plan.usdcFromMain,
+      usdcToGrant: f.plan.usdcFromMain,
       swapUsdc: usdcIn,
       algoUsdPrice: s.algoUsdPrice,
     })
@@ -508,43 +548,57 @@ async function fund(
       // account, for the chat tab to sell back. So the lock is held until the
       // swap's own window says whether it landed.
       deps.onStage?.('confirming')
-      const verdict = await deps.watchSwap(signed, s.network)
-      if (verdict.kind === 'expired') throw new SwapFailedError(err)
+      const landed = await deps.watchSwap(signed, s.network)
+      if (landed.kind === 'expired') throw new SwapFailedError(err)
       // Undecided: it may still land, so nothing here may say it did not.
-      if (verdict.kind === 'unknown') throw err
-      confirmedRound = verdict.round
+      if (landed.kind === 'unknown') throw err
+      confirmedRound = landed.round
     }
 
     // The swap moved the account's balances, and time has passed: plan again
     // from what is there now.
     deps.onStage?.('checking')
-    const before = s
-    s = await readAfterSwap(deps, confirmedRound)
-    if (s.main.address !== before.main.address || s.card.address !== before.card.address) {
-      return refused('account-changed')
-    }
-    const cardNow = cardRefusal(s.cardClass)
-    if (cardNow !== null) return refused(cardNow)
-    f = deriveFunding(s, targetOf(s))
-    if (f.plan.legs.length === 0) return { kind: 'nothing-to-send', snapshot: s }
-    if (!planWithinCeiling(f.plan, ceiling)) return refused('costs-more')
-    // One swap per approval. If it bought too little for the group to land at
-    // all, stop here: the ALGO it did buy stays in the account.
-    if (s.main.balance - f.plan.algoFromMain < s.main.minBalance) return refused('needs-algo')
+    const before = s.main.address
+    swapRound = confirmedRound
+    const next = await readAfterSwap(deps, confirmedRound)
+    if (next.main.address !== before) return refused('account-changed')
+    const stop = await replan(next)
+    if (stop !== null) return stop
   }
 
-  const verdict = checkUsdcOut({
-    mainUsdc: s.main.usdc,
-    usdcToCard: f.plan.usdcFromMain,
-    swapUsdc: 0n,
-    algoUsdPrice: s.algoUsdPrice,
-  })
-  if (verdict !== 'ok') return refused(verdict)
-
-  // After a swap this is the note sealed before it, not a second record: the
-  // address check above holds `s` to the card that note was sealed for.
-  const sealed = await recorded(s)
-  deps.onStage?.('funding')
-  await deps.send(f.plan, s, sealed)
+  for (let attempt = 1; ; attempt++) {
+    const verdict = checkUsdcOut({
+      mainUsdc: s.main.usdc,
+      usdcToGrant: f.plan.usdcFromMain,
+      swapUsdc: 0n,
+      algoUsdPrice: s.algoUsdPrice,
+    })
+    if (verdict !== 'ok') return refused(verdict)
+    const note = await recorded(s)
+    deps.onStage?.('funding')
+    try {
+      await deps.send(f.plan, s, note)
+      break
+    } catch (err) {
+      // Refused outright, so nothing of it landed or can.
+      if (!f.plan.creates || !(err instanceof GroupRejectedError)) throw err
+      if (attempt === CREATE_ATTEMPTS) throw err
+      const lost = s.grant.id
+      await deps.pause(CREATE_RETRY_PAUSE_MS)
+      let next: FundSnapshot
+      try {
+        next = await (swapRound === null ? deps.readSnapshot() : readAfterSwap(deps, swapRound))
+      } catch {
+        // The refusal is what happened: the read's own failure would say the
+        // group may still land.
+        throw err
+      }
+      // The number is still free, so that is not why.
+      if (next.grant.held === null && next.grant.id === lost) throw err
+      const stop = await replan(next)
+      if (stop !== null) return stop
+    }
+  }
+  await deps.refundStuck(s)
   return { kind: 'funded', snapshot: s, plan: f.plan }
 }

@@ -1,9 +1,7 @@
 /**
  * Which app origins may connect in this build: `VITE_ZS_CONNECT_ORIGINS`, a
- * comma-separated list of origins, or `*` for any. A card's key lets the app
- * move the card's whole balance anywhere, so the pilot decides who gets one;
- * unset refuses every origin, so a build that forgets the variable hands out
- * nothing.
+ * comma-separated list of origins, or `*` for any. Unset refuses every origin,
+ * so a build that forgets the variable hands out nothing.
  */
 import type { Network } from '../algorand/algod'
 import { canonicalConnectOrigin, isLocalConnectOrigin } from './origin'

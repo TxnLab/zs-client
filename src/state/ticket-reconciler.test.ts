@@ -65,7 +65,8 @@ function box(extra: Partial<TicketRecord> = {}): TicketRecord {
     discountBps: 0,
     frozenAt: 0n,
     freezeOrigin: 0,
-    reservedSlots: new Uint8Array(23),
+    grantId: 0n,
+    reservedSlots: new Uint8Array(15),
     ...extra,
   }
 }

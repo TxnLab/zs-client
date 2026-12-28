@@ -2,8 +2,9 @@
  * The approve / deny step of the `/connect` popup, kept out of the route so
  * its order is testable: a fresh UV assertion scoped to the session's own
  * passkey (or a sign-in this window just ran) comes before anything is signed
- * or any key is asked for; the card is funded before its key is handed over;
- * and the one reply goes to the requested origin through `postToOpener`, once.
+ * or any key is asked for; the grant is funded before its token is handed
+ * over; and the one reply goes to the requested origin through `postToOpener`,
+ * once.
  *
  * Its state is module-level, not component state: the route can remount
  * under it (the HydrationGate unmounts the outlet while the codec derives),
@@ -17,15 +18,17 @@
  * worker too, and proves nobody is at this window. The record is bound to the
  * account it unlocked, expires, and is spent by the first Approve.
  */
-import algosdk from 'algosdk'
+import { NoGrantsError, newGrantToken } from '@txnlab/zerosignal'
 
-import type { Network } from '../algorand/algod'
+import { type Network, resolveAlgodConfig, zsNetwork } from '../algorand/algod'
+import { resolveEscrowAppId } from '../algorand/escrow-app-id'
 import type { Rail } from '../rail/rail'
 import { ConnectStoreError } from './app-store'
 import { ConnectWrongNetworkError } from './chain'
 import {
   AccountChangedError,
   AfterSwapReadError,
+  heldUsdc,
   QuoteFailedError,
   runFunding,
   SwapFailedError,
@@ -34,8 +37,7 @@ import {
   type FundRefusal,
   type FundStage,
 } from './fund'
-import type { CardFundingPlan } from './fund-plan'
-import { GenerationWalkError } from './generation'
+import type { GrantFundingPlan } from './grant-plan'
 import { progressStep } from './progress'
 import {
   approvedReply,
@@ -50,8 +52,8 @@ import { GroupExpiredError, GroupNotSentError, GroupRejectedError } from './send
 
 export type ApprovalStage = 'verifying' | FundStage | 'handing-over'
 
-/** What this page's approvals put in the card: USDC, and ALGO paid to it. */
-export interface SentToCard {
+/** What this page's approvals set aside for the app: USDC, and the ALGO deposit. */
+export interface SetAside {
   usdc: bigint
   algo: bigint
 }
@@ -60,33 +62,36 @@ export type ApprovalState =
   | { kind: 'idle' }
   /** `step` of `of`: the progress shown, held here so a remount keeps it. */
   | { kind: 'working'; stage: ApprovalStage; step: number; of: number }
-  /** `usdc` is what the card holds once approved: the target, or more. */
-  | { kind: 'done'; status: 'approved'; address: string; usdc: bigint }
+  /** `usdc` is what the app can spend once approved: the target, or more. */
+  | { kind: 'done'; status: 'approved'; grantId: string; usdc: bigint }
   | {
       kind: 'done'
       status: 'denied'
       /** Whether the reply could be posted to the app's window. */
       told: boolean
       /**
-       * What approvals on this page put in the card before the user
-       * cancelled: a group can land and its key's handover then fail.
-       * 'unknown' when a group was sent and its fate is not known: it may
-       * still land.
+       * What approvals on this page set aside before the user cancelled: a
+       * group can land and its token's handover then fail. 'unknown' when a
+       * group was sent and its fate is not known: it may still land.
        */
-      sent: SentToCard | 'unknown' | null
-      /** A swap on this page may have turned some of the user's USDC into ALGO. */
-      converted: boolean
+      sent: SetAside | 'unknown' | null
+      /**
+       * Something may have left the account that set nothing aside: USDC a swap
+       * turned into the user's own ALGO, or the fee of a refund or of a group
+       * that only changed the grant's operators.
+       */
+      spent: boolean
     }
   | { kind: 'error'; message: string }
 
-/** Long enough to read the card and click; short enough to mean "just now". */
+/** Long enough to read the page and click; short enough to mean "just now". */
 export const VERIFIED_HERE_MS = 2 * 60_000
 
 let state: ApprovalState = { kind: 'idle' }
 let verifiedHere: { address: string; at: number } | null = null
-let sentThisPage: SentToCard | null = null
+let sentThisPage: SetAside | null = null
 let sendUndecidedThisPage = false
-let convertedThisPage = false
+let spentThisPage = false
 const listeners = new Set<() => void>()
 
 function setState(next: ApprovalState) {
@@ -108,7 +113,7 @@ export function resetApprovalForTests(): void {
   verifiedHere = null
   sentThisPage = null
   sendUndecidedThisPage = false
-  convertedThisPage = false
+  spentThisPage = false
 }
 
 /**
@@ -142,10 +147,12 @@ export interface ApproveArgs {
   /** The unlocked session's account, matched against a sign-in in this window. */
   accountAddress: string
   network: Network
-  /** The rail this passkey pays on. A card is an Algorand account. */
+  /** The rail this passkey pays on. Connect's grants are Algorand's. */
   rail: Rail
-  /** The USDC (base units) the card should hold once approved. */
+  /** The USDC (base units) the app should be able to spend once approved. */
   targetUsdc: bigint
+  /** The operators the grant may pay: the user's pick, never empty. */
+  operators: readonly bigint[]
   /** What the user was shown this approval would cost. */
   ceiling: FundCeiling
   assertUserVerification: (allowCredentialId: string) => Promise<void>
@@ -153,22 +160,18 @@ export interface ApproveArgs {
   withLock: <T>(fn: () => Promise<T>) => Promise<T>
   /**
    * The reads, the swap and the send (./fund-chain). Its snapshot carries the
-   * origin's live generation and card, read from chain; a read that fails
-   * rejects, since a guessed generation could be a revoked one.
+   * site's grant, read from chain; a read that fails rejects, since a grant
+   * taken for missing would be made twice.
    */
   fund: Omit<FundDeps, 'onStage'>
-  connectSeed: (
+  connectGrantSeed: (
     origin: string,
-    generation: number,
+    grantId: string,
   ) => Promise<{ seed: Uint8Array; publicKey: Uint8Array }>
 }
 
 /** Exported for the Settings top-up's test, which holds its copies equal. */
 export const REFUSAL_COPY: Record<FundRefusal, string> = {
-  'card-killed':
-    'This app’s key has been switched off, so it can’t be given anything. Finish switching it off in Settings → App accounts.',
-  'card-foreign':
-    'This app’s account is under a key ZeroSignal did not issue, so it can’t be given anything.',
   'needs-algo': 'Your account needs more ALGO to set this app up. Add some, then try again.',
   'no-usdc': 'Add funds to your ZeroSignal account before connecting an app.',
   'over-max': 'That is more than your account can give this app. Lower the amount.',
@@ -179,8 +182,11 @@ export const REFUSAL_COPY: Record<FundRefusal, string> = {
 /** Shared with the approval card, which can meet the same failure first. */
 export const QUOTE_FAILED_COPY = 'Could not get a price for converting USDC to ALGO. Try again.'
 
+/** Shared with the approval card, whose first read finds it. */
+export const NO_GRANTS_COPY = 'Apps can’t connect on this network yet.'
+
 type Handoff =
-  | { kind: 'posted'; address: string; usdc: bigint }
+  | { kind: 'posted'; grantId: string; usdc: bigint }
   | { kind: 'refused'; reason: FundRefusal }
   | { kind: 'opener-closed'; funded: boolean }
 
@@ -191,13 +197,13 @@ export function failureCopy(err: unknown, stage: ApprovalStage): string {
       ? 'ZeroSignal is busy with your account in another tab. Try again in a moment.'
       : 'This browser can’t connect apps: it is missing a feature ZeroSignal needs to do it safely.'
   }
-  if (err instanceof GenerationWalkError) {
-    return 'This app has been revoked too many times to connect again.'
-  }
+  if (err instanceof NoGrantsError) return NO_GRANTS_COPY
   if (err instanceof AccountChangedError) return REFUSAL_COPY['account-changed']
-  // Safe to promise at any stage: runFunding records before it signs anything.
+  // Safe to promise at any stage: runFunding records before it sends the group.
+  // Not "nothing was sent": a create that lost its number records again, and a
+  // conversion may have run before it.
   if (err instanceof ConnectStoreError) {
-    return 'Could not save this app on this device, so nothing was sent. Try again.'
+    return 'Could not save this app on this device, so nothing was set aside for it. Try again.'
   }
   if (err instanceof ConnectWrongNetworkError) {
     return 'Your Algorand node setting points at another network. Change it in Settings, then try again.'
@@ -208,11 +214,11 @@ export function failureCopy(err: unknown, stage: ApprovalStage): string {
     return 'The conversion of USDC to ALGO did not go through, so nothing left your account. Try again.'
   }
   if (err instanceof AfterSwapReadError) {
-    return 'Your USDC was converted to ALGO, but ZeroSignal could not read your account afterwards, so nothing was sent to the app. Check the amounts and try again.'
+    return 'Your USDC was converted to ALGO, but ZeroSignal could not read your account afterwards, so nothing was set aside for the app. Check the amounts and try again.'
   }
   // Asked for before any swap is signed or any group sent.
   if (err instanceof QuoteFailedError) return QUOTE_FAILED_COPY
-  // Thrown only by the fund group's send, and each means the group cannot
+  // Thrown only by the grant group's send, and each means the group cannot
   // land: never signed, refused outright, or every round it was valid for
   // read without it. Not "nothing left your account": a conversion may
   // already have run in this approval.
@@ -221,7 +227,7 @@ export function failureCopy(err: unknown, stage: ApprovalStage): string {
     err instanceof GroupRejectedError ||
     err instanceof GroupExpiredError
   ) {
-    return 'The payment to the app did not go through, so nothing was sent to the app. Check the amounts and try again.'
+    return 'The payment did not go through, so nothing was set aside for the app. Check the amounts and try again.'
   }
   // None of these promises that a retry sends nothing: the page reads the
   // chain again, and what it then shows is what a retry may send.
@@ -231,16 +237,16 @@ export function failureCopy(err: unknown, stage: ApprovalStage): string {
       // "Confirm", not "convert": a swap the watch could not decide can land
       // after this is shown, and the page's next read is what says whether it
       // did.
-      return 'Could not confirm the conversion of USDC to ALGO. Nothing was sent to the app. Wait a minute, then check the amounts and try again.'
+      return 'Could not confirm the conversion of USDC to ALGO. Nothing was set aside for the app. Wait a minute, then check the amounts and try again.'
     case 'funding':
       // Undecided, or unknown: the group may still land. A minute: the lease
       // keeps a second group out until the first has expired, and by then the
       // chain says whether the first one landed.
-      return 'Could not confirm the payment to the app. Wait a minute, then check the amounts and try again.'
+      return 'Could not confirm the payment. Wait a minute, then check the amounts and try again.'
     case 'handing-over':
-      return 'The app’s account is funded, but its key could not be created. Check the amounts and approve again.'
+      return 'The money is set aside, but the app’s key could not be created. Check the amounts and approve again.'
     default:
-      return 'Could not check this app’s key. Try again.'
+      return 'Could not read what this app already has. Try again.'
   }
 }
 
@@ -265,7 +271,7 @@ export async function approve(args: ApproveArgs): Promise<void> {
     })
     return
   }
-  // Before any money moves: a funded card whose key has nowhere to go helps
+  // Before any money moves: a funded grant whose token has nowhere to go helps
   // nobody.
   if (!openerPresent()) {
     setState({ kind: 'error', message: 'The app’s window has closed. Go back and try again.' })
@@ -301,52 +307,49 @@ export async function approve(args: ApproveArgs): Promise<void> {
   let handoff: Handoff
   try {
     handoff = await args.withLock(async (): Promise<Handoff> => {
-      const funded = await runFunding(args.targetUsdc, args.ceiling, {
+      const funded = await runFunding(args.targetUsdc, args.operators, args.ceiling, {
         ...args.fund,
         onStage: enter,
       })
       if (funded.kind === 'refused') return funded
       // Kept before anything else can fail: from here the money is in the
-      // card whether or not its key reaches the app.
+      // grant whether or not its token reaches the app.
       if (funded.kind === 'funded') noteSent(funded.plan)
-      const { generation, card } = funded.snapshot
+      // Refunding one costs the account a fee and sets nothing aside.
+      if (funded.snapshot.stuck.length > 0) spentThisPage = true
+      const { id, agent } = funded.snapshot.grant
 
       enter('handing-over')
-      const { seed, publicKey } = await args.connectSeed(args.request.origin, generation)
-      const address = algosdk.encodeAddress(publicKey)
-      // The worker derives from whichever account is loaded when it is asked,
-      // and another tab can sign in as a different one meanwhile. This
-      // generation was read as live, and this card funded, for the first
-      // account only.
-      if (address !== card.address) {
+      const { seed } = await args.connectGrantSeed(args.request.origin, id)
+      let made: ReturnType<typeof newGrantToken>
+      try {
+        made = newGrantToken(zsNetwork(resolveAlgodConfig(), resolveEscrowAppId()), id, seed)
+      } finally {
         seed.fill(0)
-        return { kind: 'refused', reason: 'account-changed' }
       }
-      const reply = approvedReply({
-        request: args.request,
-        network: args.network,
-        generation,
-        address,
-        seed,
-      })
-      if (!postToOpener(args.request, reply)) {
+      // The worker derives from whichever account is loaded when it is asked,
+      // and another tab can sign in as a different one meanwhile. That
+      // account's key is on no grant of this one's.
+      if (made.agent !== agent) return { kind: 'refused', reason: 'account-changed' }
+      if (!postToOpener(args.request, approvedReply(args.request, made.token))) {
         return { kind: 'opener-closed', funded: funded.kind === 'funded' }
       }
-      // The group only ever raises the card to the target, and a card the app
-      // has added to can already hold more: a group that only refills its
-      // deposit leaves that USDC where it is.
-      const held = funded.snapshot.card.usdc ?? 0n
+      // The group only ever raises the balance to the target, and a grant the
+      // user topped up can already hold more.
+      const held = heldUsdc(funded.snapshot)
       const usdc = held > args.targetUsdc ? held : args.targetUsdc
-      return { kind: 'posted', address, usdc }
+      return { kind: 'posted', grantId: id, usdc }
     })
   } catch (err) {
     // Only a swap error that proves it never landed rules a conversion out.
-    if (swapStarted && !(err instanceof SwapFailedError)) convertedThisPage = true
+    if (swapStarted && !(err instanceof SwapFailedError)) spentThisPage = true
     // The group was handed to the network and these are the only errors that
-    // prove it can never land; anything else, and it may yet.
+    // prove it can never land; anything else, and it may yet. The record that
+    // failed is a retry's, made once its first group had been refused.
     if (
       stage === 'funding' &&
       !(
+        err instanceof ConnectStoreError ||
         err instanceof GroupNotSentError ||
         err instanceof GroupRejectedError ||
         err instanceof GroupExpiredError
@@ -358,14 +361,14 @@ export async function approve(args: ApproveArgs): Promise<void> {
     return
   }
   // Past the swap without a throw: it landed, whatever was decided after it.
-  if (swapStarted) convertedThisPage = true
+  if (swapStarted) spentThisPage = true
 
   switch (handoff.kind) {
     case 'posted':
       setState({
         kind: 'done',
         status: 'approved',
-        address: handoff.address,
+        grantId: handoff.grantId,
         usdc: handoff.usdc,
       })
       return
@@ -376,7 +379,7 @@ export async function approve(args: ApproveArgs): Promise<void> {
       setState({
         kind: 'error',
         message: handoff.funded
-          ? 'The app’s window closed before it got its key. Its account is funded: connect from the app again to hand the key over.'
+          ? 'The app’s window closed before it got its key. The money is set aside: connect from the app again to hand the key over.'
           : 'The app’s window has closed. Go back and try again.',
       })
       return
@@ -392,15 +395,16 @@ export function deny(request: ConnectRequest): void {
     told,
     // What is known to have landed outranks what only may have.
     sent: sentThisPage ?? (sendUndecidedThisPage ? 'unknown' : null),
-    converted: convertedThisPage,
+    spent: spentThisPage,
   })
 }
 
-// Only the legs that pay the card count: the group's fee goes to the network,
-// not to the app.
-function noteSent(plan: CardFundingPlan): void {
-  let algo = 0n
-  for (const leg of plan.legs) if (leg.kind === 'pay-card') algo += leg.amount
+// Not the fee, which goes to the network and does not come back.
+function noteSent(plan: GrantFundingPlan): void {
+  if (plan.usdcFromMain === 0n && plan.deposit === 0n) {
+    spentThisPage = true
+    return
+  }
   const before = sentThisPage ?? { usdc: 0n, algo: 0n }
-  sentThisPage = { usdc: before.usdc + plan.usdcFromMain, algo: before.algo + algo }
+  sentThisPage = { usdc: before.usdc + plan.usdcFromMain, algo: before.algo + plan.deposit }
 }

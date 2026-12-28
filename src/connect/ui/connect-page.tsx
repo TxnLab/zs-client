@@ -27,12 +27,12 @@ import { ApprovalCard } from './approval-card'
 import { AppIdentity, Outcome, OutcomeFooter, Shell, hostOf } from './shell'
 
 // The ZeroSignal Connect popup, served at `/connect` (../../routes/connect).
-// An app on another origin opens it from a click; the user approves an amount,
-// the app's own account (its "card") is set up and funded from the user's, and
-// the app gets that account's Ed25519 key, posted back to `window.opener`. The
-// passkey and the rootKey never leave zerosignal.ai: the page is first party,
-// so it reaches the user's SharedWorker session, and at worst asks for one
-// unlock.
+// An app on another origin opens it from a click; the user approves an amount
+// and the operators it may pay, a spending grant is made and funded from the
+// user's account, and the app gets the grant's token, posted back to
+// `window.opener`. The passkey and the rootKey never leave zerosignal.ai: the
+// page is first party, so it reaches the user's SharedWorker session, and at
+// worst asks for one unlock.
 //
 // No parent route, so no app shell. It needs the session, which the root's
 // SessionProvider supplies to every route.
@@ -74,6 +74,8 @@ export function resetConnectPageForTests(): void {
 }
 
 const REFUSAL_COPY: Record<Exclude<Refusal, 'wrong-network'>, string> = {
+  'outdated-app':
+    'This app connects to ZeroSignal in an older way that is no longer supported. It needs an update from whoever makes it.',
   'unsupported-version':
     'This app asked for a version of ZeroSignal Connect this site does not speak.',
   'unsupported-rail': 'This app asked to pay on a network ZeroSignal Connect does not support yet.',
@@ -81,6 +83,7 @@ const REFUSAL_COPY: Record<Exclude<Refusal, 'wrong-network'>, string> = {
     'This app did not say which site it is, or named one that is not served over HTTPS.',
   'bad-nonce': 'This request is missing its one-time code.',
   'bad-cap': 'This app asked for an amount this site could not read.',
+  'bad-models': 'This app asked for AI models in a way this site could not read.',
   'origin-not-allowed': 'This app is not one that can connect to ZeroSignal yet.',
 }
 
@@ -306,7 +309,7 @@ function BeforeSession({
       }
     >
       <AppIdentity origin={request.origin} appName={request.appName}>
-        It wants an app account to pay for ZeroSignal chats.
+        It wants to pay for AI requests from your balance.
       </AppIdentity>
       <section className="border-border mt-7 flex gap-3 rounded-[18px] border p-4">
         <KeyRound className="text-muted-foreground mt-px size-4.5 shrink-0" aria-hidden="true" />
@@ -345,9 +348,9 @@ function BeforeSession({
 type Done = Extract<ApprovalState, { kind: 'done' }>
 
 // How it ended. Connected, and a cancel that sent nothing, close the window
-// by themselves: there is nothing left to read. A cancel after money reached
-// the app's account does not: it says how to finish or get the money back,
-// and the window waits for the user.
+// by themselves: there is nothing left to read. A cancel after money was set
+// aside does not: it says how to finish or get the money back, and the window
+// waits for the user.
 function Ended({
   phase,
   request,
@@ -374,7 +377,7 @@ function Ended({
       <Shell account={account} footer={<OutcomeFooter closes />}>
         <Outcome icon={<Check className="size-6.5" />} accent title="Connected">
           <p className="mt-2 max-w-80 text-[15px] leading-5.5">
-            {host} has its own app account now, with ${formatUsdDown(phase.usdc)} in it.
+            {host} can now spend up to ${formatUsdDown(phase.usdc)} on AI requests.
           </p>
           <p className="text-muted-foreground mt-3 max-w-75 text-[13px]">
             You can see it, or switch it off, in Settings → App accounts.
@@ -390,10 +393,8 @@ function Ended({
         <Outcome icon={<X className="size-6.5" />} title="Not connected">
           <p className="text-foreground/85 mt-2 max-w-80 text-[15px] leading-5.5">
             {phase.told ? <>{host} has been told you cancelled. </> : null}
-            {/* A swap that ran turned some USDC into ALGO in the user's own
-                account: something left it, if nothing reached the app. */}
-            {phase.status === 'denied' && phase.converted
-              ? 'Nothing was sent to its app account.'
+            {phase.status === 'denied' && phase.spent
+              ? 'Nothing was set aside for it.'
               : 'Nothing left your account.'}
           </p>
         </Outcome>
@@ -410,19 +411,19 @@ function Ended({
             // A group was sent and nothing has said whether it landed.
             phase.told ? (
               <>
-                {host} has been told you cancelled, but a payment to its app account may still go
-                through.
+                {host} has been told you cancelled, but the payment that sets money aside for it may
+                still go through.
               </>
             ) : (
-              <>A payment to {host}’s app account may still go through.</>
+              <>The payment that sets money aside for {host} may still go through.</>
             )
           ) : phase.told ? (
             <>
-              {host} has been told you cancelled, but {amounts} had already gone to its app account.
+              {host} has been told you cancelled, but {amounts} had already been set aside for it.
             </>
           ) : (
             <>
-              {amounts} had already gone to {host}’s app account.
+              {amounts} had already been set aside for {host}.
             </>
           )}
         </p>
@@ -436,8 +437,8 @@ function Ended({
           <p>
             <strong className="font-semibold">To get it back,</strong>{' '}
             <span className="text-muted-foreground">
-              switch the app off in Settings → App accounts. What’s in its account comes back to
-              you, less about 0.03 ALGO.
+              switch the app off in Settings → App accounts. All of it comes back to you, less the
+              network’s fees.
             </span>
           </p>
         </section>

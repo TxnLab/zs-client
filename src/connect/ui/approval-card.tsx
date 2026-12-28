@@ -7,7 +7,8 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
-import { Ban, KeyRound, LoaderCircle, TriangleAlert, CircleAlert } from 'lucide-react'
+import { NoGrantsError } from '@txnlab/zerosignal'
+import { Ban, KeyRound, LoaderCircle, ShieldCheck, CircleAlert } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { resolveAlgodConfig } from '../../algorand/algod'
@@ -15,28 +16,40 @@ import { useSession } from '../../auth/session-provider'
 import { assertUserVerification } from '../../auth/webauthn'
 import { getRail } from '../../rail/rail'
 import { formatUsdDown, formatUsdExact, parseUsdAmount } from '../amount'
-import { QUOTE_FAILED_COPY, approve, deny, getApprovalState, subscribeApproval } from '../approve'
+import {
+  NO_GRANTS_COPY,
+  QUOTE_FAILED_COPY,
+  approve,
+  deny,
+  getApprovalState,
+  subscribeApproval,
+} from '../approve'
 import { ConnectWrongNetworkError } from '../chain'
 import {
   AccountChangedError,
+  OTHER_OPERATORS,
   QuoteFailedError,
+  ceilingOf,
+  heldUsdc,
   priceFunding,
   readFundOffer,
   type FundOffer,
   type SnapshotRefusal,
 } from '../fund'
 import { fundChainDeps } from '../fund-chain'
-import { GenerationWalkError } from '../generation'
+import { approvedOperators } from '../grant-read'
 import type { ConnectRequest } from '../handoff'
+import { readOldAccountUsdc } from '../old-account'
 import { withConnectLock } from '../op-lock'
 import { AmountScale, AmountScaleLoading, amountScaleRange, askedMark } from './amount-scale'
 import { CostCard, CostCardLoading, type CostCardCopy } from './cost-card'
 import { setsUp } from './cost-summary'
+import { OperatorPicker, useOperatorPick } from './operator-picker'
 import { STAGE_NAME } from '../progress'
 import { AppIdentity, Outcome, Shell } from './shell'
 
-// The approval sheet: who is asking, how much to give, the most that can leave
-// the user's account, what the app can then do with it, and the one decision.
+// The approval sheet: who is asking, how much it may spend, which operators it
+// may pay, the most that can leave the user's account, and the one decision.
 // Everything it shows is read from chain when it opens and again, under the
 // account's lock, when Approve is pressed; approve() refuses if the second
 // read costs more than the first.
@@ -54,19 +67,15 @@ type OfferState =
 // Why Approve is off, from the read alone. approve() has its own wording for
 // the same refusals when they turn up at the second read.
 const REFUSAL_NOTE: Record<SnapshotRefusal, string> = {
-  'card-killed':
-    'This app’s key has been switched off, so it can’t be given anything. Finish switching it off in Settings → App accounts.',
-  'card-foreign':
-    'This app’s account is under a key ZeroSignal did not issue, so it can’t be given anything.',
   'needs-algo': 'Your account needs more ALGO to set this app up.',
   'no-usdc': 'Add funds to your ZeroSignal account before connecting an app.',
   'over-max': 'That is more than your account can give this app.',
 }
 
-// The popup's sentences in the shared cost card: here the ALGO the card is
-// paid is a setup deposit when the plan sets the card up, else only fees.
+// The popup's sentences in the shared cost card: the ALGO is a setup deposit
+// when the plan pays one, else only fees.
 const SETUP_DEPOSIT_ASIDE =
-  'ALGO is the network’s own coin. This much is locked to keep the app’s account open. Switch the app off later and what’s left comes back to you, less about 0.03 ALGO.'
+  'ALGO is the network’s own coin. All of this but the network’s fees is locked while the app is connected. The app can’t spend it, and it comes back to you when you switch the app off.'
 const COST_COPY: CostCardCopy = {
   algoRow: (price) =>
     setsUp(price)
@@ -77,9 +86,7 @@ const COST_COPY: CostCardCopy = {
 }
 
 function offerFailure(err: unknown): string {
-  if (err instanceof GenerationWalkError) {
-    return 'This app has been revoked too many times to connect again.'
-  }
+  if (err instanceof NoGrantsError) return NO_GRANTS_COPY
   if (err instanceof AccountChangedError) {
     return 'Your ZeroSignal account changed in another tab. Close this window and connect again.'
   }
@@ -87,7 +94,7 @@ function offerFailure(err: unknown): string {
     return 'Your Algorand node setting points at another network. Change it in Settings, then try again.'
   }
   if (err instanceof QuoteFailedError) return QUOTE_FAILED_COPY
-  return 'Could not read this app’s account.'
+  return 'Could not read what this app already has.'
 }
 
 export function ApprovalCard({
@@ -164,12 +171,45 @@ export function ApprovalCard({
     return () => window.clearTimeout(t)
   }, [failed, load])
 
+  const network = resolveAlgodConfig().network
+  const [oldUsdc, setOldUsdc] = useState(0n)
+  useEffect(() => {
+    if (!client || rail !== 'algorand') return
+    let gone = false
+    const { origin } = request
+    void readOldAccountUsdc({
+      client,
+      credentialId,
+      mainAddress: accountAddress,
+      network,
+      origin,
+    }).then((usdc) => {
+      if (!gone) setOldUsdc(usdc)
+    })
+    return () => {
+      gone = true
+    }
+  }, [client, rail, credentialId, accountAddress, network, request])
+
   const ready = offer.kind === 'ready' ? offer.offer : null
-  const held = ready ? (ready.snapshot.card.usdc ?? 0n) : 0n
-  // The most the card can be brought to. It is the account's limit, whatever
+  const connected = ready !== null && ready.snapshot.grant.held !== null
+  const held = ready ? heldUsdc(ready.snapshot) : 0n
+  // State, so it outlasts a re-read, whose loading would put the list away.
+  const [approved, setApproved] = useState<bigint[] | null>(null)
+  useEffect(() => {
+    if (!ready) return
+    const grant = ready.snapshot.grant.held
+    setApproved(grant === null ? [] : approvedOperators(grant))
+  }, [ready])
+  const pick = useOperatorPick(approved, request.models)
+  const pickOk = pick.status === 'ready' && pick.problem === null
+  // The most the grant can be brought to. It is the account's limit, whatever
   // amount is in the field, so the ruler's end does not move under a drag.
   const max = useMemo(
-    () => (ready ? priceFunding(ready.snapshot, ready.usdcPerAlgo, held).maxTargetUsdc : null),
+    () =>
+      ready
+        ? priceFunding(ready.snapshot, ready.usdcPerAlgo, held, OTHER_OPERATORS).maxTargetUsdc
+        : null,
     [ready, held],
   )
   const scale = useMemo(() => (max === null ? null : amountScaleRange(held, max)), [held, max])
@@ -179,37 +219,53 @@ export function ApprovalCard({
     const asked = request.cap ?? (held > 0n ? held : DEFAULT_TARGET_USDC)
     const within = asked < held ? held : asked > max ? max : asked
     // At the limit, the figure the hint shows: the limit to the micro-dollar
-    // reads as noise, and rounded down it is still within it.
-    setAmount(within === max ? formatUsdDown(max) : formatUsdExact(within))
+    // reads as noise, and rounded down it is still within it. Not when the
+    // limit is what the grant holds: rounded down, that is less than it holds.
+    setAmount(within === max && max > held ? formatUsdDown(max) : formatUsdExact(within))
   }, [ready, max, amount, held, request.cap])
 
   const typed = amount === null ? null : parseUsdAmount(amount)
-  // The card's balance can be raised here, never lowered: a target under what
+  // The grant's balance can be raised here, never lowered: a target under what
   // it holds sends nothing.
   const target = typed === null ? null : typed < held ? held : typed
+  const operators = useMemo(
+    () => (pickOk ? [...pick.picked] : OTHER_OPERATORS),
+    [pickOk, pick.picked],
+  )
   const price =
-    ready && target !== null ? priceFunding(ready.snapshot, ready.usdcPerAlgo, target) : null
+    ready && target !== null
+      ? priceFunding(ready.snapshot, ready.usdcPerAlgo, target, operators)
+      : null
 
   const onApprove = useCallback(() => {
-    if (!client || !fund || !price || target === null) return
+    if (!client || !fund || !price || target === null || !pickOk) return
     void approve({
       request,
       credentialId,
       accountAddress,
-      network: resolveAlgodConfig().network,
+      network,
       rail,
       targetUsdc: target,
-      ceiling: {
-        algoFromMain: price.plan.algoFromMain,
-        usdcToCard: price.plan.usdcFromMain,
-        swapUsdc: price.swapUsdc,
-      },
+      operators,
+      ceiling: ceilingOf(price),
       assertUserVerification,
       withLock: (fn) => withConnectLock(accountAddress, fn),
       fund,
-      connectSeed: (origin, generation) => client.connectSeed(origin, generation),
+      connectGrantSeed: (origin, grantId) => client.connectGrantSeed(origin, grantId),
     })
-  }, [client, fund, price, target, request, credentialId, accountAddress, rail])
+  }, [
+    client,
+    fund,
+    price,
+    target,
+    operators,
+    pickOk,
+    request,
+    credentialId,
+    accountAddress,
+    network,
+    rail,
+  ])
 
   if (rail !== 'algorand') {
     return (
@@ -232,18 +288,36 @@ export function ApprovalCard({
 
   const working = phase.kind === 'working'
   const refusal = price?.refusal ?? null
-  const sendsNothing = price !== null && price.plan.legs.length === 0
-  const canApprove = !working && price !== null && refusal === null
+  // Zero ALGO too: an approval can pay only to refund requests no node answered.
+  const sendsNothing = price !== null && price.plan.calls.length === 0 && price.algoFromMain === 0n
+  // A new grant with no money in it is of no use to the app. One it already has
+  // is: approving hands its key over again, whatever is left on it.
+  const canApprove =
+    !working &&
+    price !== null &&
+    refusal === null &&
+    pickOk &&
+    target !== null &&
+    (connected || target > 0n)
 
   // An approval that failed is announced; what the read or the field says is
   // shown, not announced, or each keystroke past the limit would interrupt.
   const notes: { message: string; urgent: boolean }[] = []
   if (phase.kind === 'error') notes.push({ message: phase.message, urgent: true })
-  if (refusal !== null && !notes.some((n) => n.message === REFUSAL_NOTE[refusal])) {
-    notes.push({ message: REFUSAL_NOTE[refusal], urgent: false })
+  // An account with nothing to give is refused nothing for a target of $0.00,
+  // the only one there is.
+  const why = refusal ?? (!connected && max === 0n ? 'no-usdc' : null)
+  if (why !== null && !notes.some((n) => n.message === REFUSAL_NOTE[why])) {
+    notes.push({ message: REFUSAL_NOTE[why], urgent: false })
   }
   if (amount !== null && typed === null) {
     notes.push({ message: 'Enter an amount in dollars.', urgent: false })
+  }
+  if (typed !== null && typed < held) {
+    notes.push({
+      message: `It already has $${formatUsdDown(held)}, and this can’t take any back. Switch the app off in Settings → App accounts to do that.`,
+      urgent: false,
+    })
   }
 
   const askedNote =
@@ -299,14 +373,14 @@ export function ApprovalCard({
       }
     >
       <AppIdentity origin={request.origin} appName={request.appName}>
-        {held > 0n
-          ? `It already has an app account, with $${formatUsdDown(held)} in it.`
-          : 'It wants an app account to pay for ZeroSignal chats.'}
+        {connected
+          ? `It is already connected, with $${formatUsdDown(held)} left to spend.`
+          : 'It wants to pay for AI requests from your balance.'}
       </AppIdentity>
 
       <div className="mt-5 flex flex-col items-center gap-1">
         <label htmlFor={`${detailsId}-amount`} className="text-muted-foreground text-[13px]">
-          {held > 0n ? 'Its balance after you approve' : 'Give it'}
+          {held > 0n ? 'It can spend, after you approve' : 'Let it spend up to'}
         </label>
         <div className="flex items-start justify-center gap-0.75">
           <span
@@ -332,7 +406,9 @@ export function ApprovalCard({
             style={{ '--chars': Math.max((amount ?? '').length, 1) } as React.CSSProperties}
             inputMode="decimal"
             autoComplete="off"
-            aria-label={held > 0n ? 'Balance after you approve, in dollars' : 'Amount, in dollars'}
+            aria-label={
+              held > 0n ? 'What it can spend after you approve, in dollars' : 'Amount, in dollars'
+            }
             value={amount ?? ''}
             disabled={working || !ready}
             onChange={(e) => setAmount(e.target.value)}
@@ -345,7 +421,7 @@ export function ApprovalCard({
           range={scale}
           value={target}
           asked={max === null ? null : askedMark(request.cap, held, max)}
-          label={held > 0n ? 'Balance after you approve' : 'Amount'}
+          label={held > 0n ? 'What it can spend after you approve' : 'Amount'}
           disabled={working}
           onChange={setAmount}
           className="mt-3.5"
@@ -391,6 +467,25 @@ export function ApprovalCard({
         </div>
       ) : null}
 
+      {offer.kind !== 'failed' ? (
+        <section className="border-border mt-4.5 flex flex-col gap-3 rounded-[18px] border px-4 py-3.5">
+          <div className="flex flex-col gap-0.5">
+            <h2 id={`${detailsId}-operators`} className="text-[13.5px] font-semibold">
+              It can only pay these operators
+            </h2>
+            <p className="text-muted-foreground text-[12.5px] leading-4.5">
+              They run the AI models the app can use.
+            </p>
+          </div>
+          <OperatorPicker
+            pick={pick}
+            models={request.models}
+            disabled={working}
+            headingId={`${detailsId}-operators`}
+          />
+        </section>
+      ) : null}
+
       {offer.kind === 'loading' ? <CostCardLoading /> : null}
 
       {sendsNothing ? (
@@ -401,7 +496,8 @@ export function ApprovalCard({
           <span className="text-muted-foreground text-[12.5px]">Leaves your account, at most</span>
           <span className="text-[17px] leading-6 font-semibold tabular-nums">$0.00</span>
           <span className="text-muted-foreground text-[12.5px]">
-            Nothing more will be sent: it has what it needs.
+            Nothing more will be sent
+            {held > 0n ? ': it has what it needs.' : ', and it has nothing left to spend.'}
           </span>
         </section>
       ) : null}
@@ -414,8 +510,15 @@ export function ApprovalCard({
           open={detailsOpen}
           onToggle={() => setDetailsOpen((open) => !open)}
           detailsId={`${detailsId}-details`}
-          className={notes.length > 0 ? 'mt-3' : 'mt-4.5'}
+          className="mt-4"
         />
+      ) : null}
+
+      {oldUsdc > 0n && !working ? (
+        <p className="text-muted-foreground mt-3 px-1 text-[13px] leading-4.5">
+          This app also has ${formatUsdDown(oldUsdc)} in an account an earlier version gave it.
+          Switch that off in Settings → App accounts to get the money back.
+        </p>
       ) : null}
 
       {phase.kind === 'working' && phase.stage !== 'verifying' ? (
@@ -424,19 +527,19 @@ export function ApprovalCard({
           <div className="flex flex-col gap-1">
             <p className="text-[13.5px] font-semibold">Approved with your passkey</p>
             <p className="text-foreground/80 text-[13px]">
-              Setting up the app’s account. Keep this window open: it closes by itself when it’s
-              done.
+              Setting the money aside. Keep this window open: it closes by itself when it’s done.
             </p>
           </div>
         </section>
       ) : offer.kind !== 'failed' ? (
         <section aria-label="Before you approve" className="mt-3 flex gap-3 px-1">
-          <TriangleAlert className="mt-px size-4.5 shrink-0" aria-hidden="true" />
+          <ShieldCheck className="mt-px size-4.5 shrink-0" aria-hidden="true" />
           <div className="flex flex-col gap-1">
-            <p className="text-[13.5px] font-semibold">The app controls everything you give it.</p>
+            <p className="text-[13.5px] font-semibold">The app can only spend it on AI requests.</p>
             <p className="text-foreground/80 text-[13px]">
-              It can spend it on chats or send it anywhere, the setup deposit too. Give only what
-              you’re willing to hand over. It can’t reach your own account.
+              It can’t take the money out, send it elsewhere or reach your own account. It decides
+              which requests to make, so set an amount you’re fine with it using up. You can switch
+              it off at any time.
             </p>
           </div>
         </section>

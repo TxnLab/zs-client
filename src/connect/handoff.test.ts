@@ -1,4 +1,8 @@
-import { connectRequestQuery } from '@txnlab/zerosignal/connect'
+import {
+  CONNECT_MODEL_ID_MAX,
+  CONNECT_MODELS_MAX,
+  connectRequestQuery,
+} from '@txnlab/zerosignal/connect'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import vercelConfig from '../../vercel.json'
@@ -18,7 +22,7 @@ const NONCE = 'AAAAAAAAAAAAAAAAAAAAAA' // 22 base64url chars, 128 bits
 
 function query(over: Record<string, string | null> = {}): string {
   const base: Record<string, string | null> = {
-    v: '1',
+    v: '2',
     rail: 'algorand',
     origin: 'https://app.example.com',
     nonce: NONCE,
@@ -34,7 +38,7 @@ function query(over: Record<string, string | null> = {}): string {
 const parse = (search: string, network: Network = 'mainnet') => parseConnectRequest(search, network)
 
 describe('parseConnectRequest', () => {
-  it('reads a v1 algorand request', () => {
+  it('reads a version 2 algorand request', () => {
     expect(parse(query())).toEqual({
       ok: true,
       request: {
@@ -43,7 +47,18 @@ describe('parseConnectRequest', () => {
         rail: 'algorand',
         appName: 'Acme Notes',
         cap: null,
+        models: [],
       },
+    })
+  })
+
+  // Version 1 asked for the key of an account. Its app could not read a grant
+  // token, and must hear why before the user pays for one.
+  it('tells an app on version 1 that it is out of date, before anything else', () => {
+    expect(parse(query({ v: '1' }))).toEqual({ ok: false, refusal: 'outdated-app' })
+    expect(parse(query({ v: '1', rail: 'solana', origin: 'junk' }))).toEqual({
+      ok: false,
+      refusal: 'outdated-app',
     })
   })
 
@@ -77,7 +92,8 @@ describe('parseConnectRequest', () => {
 
   it.each([
     [{ v: null }, 'unsupported-version'],
-    [{ v: '2' }, 'unsupported-version'],
+    [{ v: '3' }, 'unsupported-version'],
+    [{ v: '02' }, 'unsupported-version'],
     [{ rail: null }, 'unsupported-rail'],
     [{ rail: 'solana' }, 'unsupported-rail'],
     [{ origin: null }, 'bad-origin'],
@@ -140,7 +156,7 @@ describe('parseConnectRequest', () => {
     })
 
     it('names the version or the rail before the network', () => {
-      expect(parse(query({ v: '2', network: 'testnet' }))).toEqual({
+      expect(parse(query({ v: '3', network: 'testnet' }))).toEqual({
         ok: false,
         refusal: 'unsupported-version',
       })
@@ -167,6 +183,7 @@ describe('parseConnectRequest', () => {
         network: 'testnet',
         appName: 'Acme Notes',
         cap: 5_000_000n,
+        models: ['zai/glm-5', 'qwen3-32b'],
       })
       expect(parse(`?${search}`, 'testnet')).toEqual({
         ok: true,
@@ -176,6 +193,7 @@ describe('parseConnectRequest', () => {
           rail: 'algorand',
           appName: 'Acme Notes',
           cap: 5_000_000n,
+          models: ['zai/glm-5', 'qwen3-32b'],
         },
       })
       expect(parse(`?${search}`, 'mainnet')).toEqual({
@@ -225,6 +243,40 @@ describe('parseConnectRequest', () => {
     ['thirteen digits', '1'.repeat(13)],
   ])('refuses a cap that is %s', (_name, cap) => {
     expect(parse(query({ cap }))).toEqual({ ok: false, refusal: 'bad-cap' })
+  })
+
+  describe('the models the app needs', () => {
+    const withModels = (...models: string[]) => {
+      const q = new URLSearchParams(query())
+      for (const model of models) q.append('model', model)
+      return parse(`?${q}`)
+    }
+
+    it('takes each once, in the order they came', () => {
+      const r = withModels('zai/glm-5', 'qwen3-32b', 'zai/glm-5')
+      expect(r.ok && r.request.models).toEqual(['zai/glm-5', 'qwen3-32b'])
+    })
+
+    it('takes the most the SDK sends, at the longest', () => {
+      const ids = Array.from({ length: CONNECT_MODELS_MAX }, (_, i) =>
+        String(i).padEnd(CONNECT_MODEL_ID_MAX, 'm'),
+      )
+      const r = withModels(...ids)
+      expect(r.ok && r.request.models).toEqual(ids)
+    })
+
+    // Shown to the user, and an app that named one must hear it was not
+    // understood rather than get operators that do not serve it.
+    it.each([
+      ['an empty one', ['']],
+      ['one too long', ['m'.repeat(CONNECT_MODEL_ID_MAX + 1)]],
+      ['one with a bidi override', ['glm\u202e-5']],
+      ['one with a control character', ['glm\u0007-5']],
+      ['a bad one after a good one', ['glm-5', '']],
+      ['too many', Array.from({ length: CONNECT_MODELS_MAX + 1 }, (_, i) => `m${i}`)],
+    ])('refuses %s', (_name, models) => {
+      expect(withModels(...models)).toEqual({ ok: false, refusal: 'bad-models' })
+    })
   })
 
   // A 253-character host: four labels, at most 63 characters each.
@@ -278,36 +330,24 @@ const REQUEST: ConnectRequest = {
   rail: 'algorand',
   appName: null,
   cap: null,
+  models: [],
 }
 
 describe('replies', () => {
-  it('approved carries the nonce, rail and a base64url seed', () => {
-    const seed = new Uint8Array(32).fill(0xff)
-    expect(
-      approvedReply({
-        request: REQUEST,
-        network: 'testnet',
-        generation: 0,
-        address: 'ADDR',
-        seed,
-      }),
-    ).toEqual({
+  it('approved carries the nonce and the grant token, and nothing else', () => {
+    expect(approvedReply(REQUEST, 'zsg1:testnet:1:7:TOKEN')).toEqual({
       type: 'zerosignal/connect',
-      v: 1,
+      v: 2,
       nonce: NONCE,
       status: 'approved',
-      rail: 'algorand',
-      network: 'testnet',
-      generation: 0,
-      address: 'ADDR',
-      seed: '_'.repeat(42) + '8',
+      grantToken: 'zsg1:testnet:1:7:TOKEN',
     })
   })
 
   it('denied carries only the nonce', () => {
     expect(deniedReply(REQUEST)).toEqual({
       type: 'zerosignal/connect',
-      v: 1,
+      v: 2,
       nonce: NONCE,
       status: 'denied',
     })

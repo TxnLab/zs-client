@@ -17,6 +17,7 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { makeNodeContractRecord } from '../operators/analytics.test.ts'
 import { currentDayIndex } from '../operators/analytics.ts'
 import type { CatalogRow } from '../operators/catalog.ts'
+import { setAllowStaging } from '../operators/routing-prefs.ts'
 import type { ModelInfo } from '../stream/operator-details.ts'
 import type {
   NodeContractEntry,
@@ -711,6 +712,36 @@ describe('AnalyticsPage model surface', () => {
     const modelsBlock = await screen.findByTestId('analytics-node-models')
     expect(modelsBlock.textContent).toContain('node unreachable')
     expect(screen.queryByTestId('analytics-node-model')).toBeNull()
+  })
+
+  // Discovery never tries a staging node the user hasn't allowed, so its row
+  // stays at `probing` and the note would promise models that never come.
+  it('says a held-out staging node isn’t checked, until staging nodes are allowed', async () => {
+    listOperatorContractRecords.mockResolvedValue([
+      { id: 1n, record: makeOperatorContractRecord({ liveNodeCount: 1n }) },
+    ])
+    listNodeContractRecords.mockResolvedValue([
+      { operatorId: 1n, nodeId: 1n, record: makeNodeContractRecord() },
+    ])
+    useOperatorNfd.mockReturnValue({ data: undefined })
+    useOperatorCatalog.mockReturnValue({
+      rows: [
+        {
+          operator: { id: 1n, nodeId: 1n, staging: 1 },
+          models: [],
+          modelInfos: new Map(),
+          reachability: 'probing',
+        } as unknown as CatalogRow,
+      ],
+    })
+
+    await mount()
+    await openNodes()
+
+    const modelsBlock = await screen.findByTestId('analytics-node-models')
+    expect(modelsBlock.textContent).toContain('Staging node')
+    act(() => setAllowStaging(true))
+    expect(screen.getByTestId('analytics-node-models').textContent).toContain('Probing models')
   })
 })
 

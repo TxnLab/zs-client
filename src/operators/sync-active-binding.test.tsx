@@ -10,7 +10,7 @@ import {
   resolveEditRerun,
 } from './active-binding'
 import { setPrivacyEnabled } from './privacy-config'
-import { effectiveRequireTee, setOnlyFavorites } from './routing-prefs'
+import { effectiveRequireTee, setAllowStaging, setOnlyFavorites } from './routing-prefs'
 import { __resetAutoModeMirrorForTests, getAutoModeMirror } from './auto-mode-binding'
 import type { UniqueModelRow } from './catalog'
 import type { RoutableNode } from '../algorand/operators'
@@ -216,6 +216,25 @@ describe('<SyncActiveOperatorBinding>', () => {
 
       act(() => setPrivacyEnabled(true))
       await waitFor(() => expect(getRelayOperators().length).toBe(1))
+    })
+
+    // Production traffic stays off a node its operator is still testing,
+    // forwarded or served, as in the SDK's own pool.
+    it('holds staging nodes out until the user allows them, and lets them in at once', async () => {
+      setPrivacyEnabled(true)
+      seedDiscovery([
+        fakeOperator({ id: 7, serves: ['glm-4.6'] }),
+        fakeOperator({ id: 8, staging: true }),
+      ])
+      fakeSession = {
+        warmRecord: { selectedOperatorId: 7n, selectedModelId: 'glm-4.6' },
+        setSelectedModel: vi.fn(),
+      }
+      render(<SyncActiveOperatorBinding />)
+      await waitFor(() => expect(getRelayOperators().map((o) => o.id)).toEqual([7]))
+
+      act(() => setAllowStaging(true))
+      expect(getRelayOperators().map((o) => o.id)).toEqual([7, 8])
     })
   })
 

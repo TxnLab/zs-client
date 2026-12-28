@@ -2,8 +2,8 @@
  * Whether a group whose send or confirmation failed landed after all, decided
  * from the group's own transaction ids.
  *
- * Connect signs every group it sends (the setup swap, the card's fund group, a
- * revoke's kill and sweep) valid for a few rounds only, and a group is atomic,
+ * Connect signs every group it sends (the setup swap, a grant's calls, an old
+ * account's kill and sweep) valid for a few rounds only, and a group is atomic,
  * so once every block in that window has been read without its ids it never
  * can land. Until then the caller holds what it holds (the account's lock
  * above all) and decides nothing.

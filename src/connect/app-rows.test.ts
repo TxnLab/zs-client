@@ -35,7 +35,7 @@ const readTombstones = vi.fn(
     throw new Error('unset')
   },
 )
-const listConnectApps = vi.fn(async (_cred: string, _codec: unknown): Promise<ConnectApp[]> => [])
+const listCards = vi.fn(async (_cred: string, _codec: unknown): Promise<ConnectApp[]> => [])
 const connectCodecs = vi.fn(async (_client: unknown, _main: string) => ({
   store: { name: 'store' },
   note: {},
@@ -49,7 +49,10 @@ vi.mock('./chain', async (importOriginal) => ({
   readTombstones: (a: readonly string[], ctx: TombstoneReadContext) => readTombstones(a, ctx),
 }))
 vi.mock('./app-store', () => ({
-  listConnectApps: (c: string, codec: unknown) => listConnectApps(c, codec),
+  listConnected: async (c: string, codec: unknown) => ({
+    cards: await listCards(c, codec),
+    grants: [{ network: 'mainnet', origin: 'https://grant.example', grantId: '7' }],
+  }),
 }))
 vi.mock('./connect-codecs', () => ({
   connectCodecs: (client: unknown, main: string) => connectCodecs(client, main),
@@ -310,7 +313,7 @@ describe('loadAppEntries', () => {
   })
 
   it('keeps only the records of the network asked for', async () => {
-    listConnectApps.mockResolvedValue([
+    listCards.mockResolvedValue([
       app('https://a.example'),
       app('https://b.example', { network: 'testnet' }),
     ])
@@ -319,11 +322,11 @@ describe('loadAppEntries', () => {
     )
     expect(entries.map((e) => e.app.origin)).toEqual(['https://a.example'])
     expect(entries[0].tombstoneAddress).toBe(algosdk.encodeAddress(key(2)))
-    expect(listConnectApps).toHaveBeenCalledWith('cred', { name: 'store' })
+    expect(listCards).toHaveBeenCalledWith('cred', { name: 'store' })
   })
 
   it('flags a card that does not derive as the record says, and keeps the row', async () => {
-    listConnectApps.mockResolvedValue([app('https://a.example')])
+    listCards.mockResolvedValue([app('https://a.example')])
     const entries = await loadAppEntries(
       args(clientFor(() => ({ card: key(9), tombstone: key(2) }))),
     )
@@ -333,7 +336,7 @@ describe('loadAppEntries', () => {
   })
 
   it('does not flag a card that derives as recorded', async () => {
-    listConnectApps.mockResolvedValue([app('https://a.example')])
+    listCards.mockResolvedValue([app('https://a.example')])
     const entries = await loadAppEntries(
       args(clientFor(() => ({ card: key(1), tombstone: key(2) }))),
     )
@@ -341,7 +344,7 @@ describe('loadAppEntries', () => {
   })
 
   it('flags only the record whose derive the worker refused, and still resolves', async () => {
-    listConnectApps.mockResolvedValue([app('https://a.example'), app('https://b.example')])
+    listCards.mockResolvedValue([app('https://a.example'), app('https://b.example')])
     const client = clientFor(() => ({ card: key(1), tombstone: key(2) }))
     client.connectKeys.mockImplementation(async (o: string) => {
       if (o === 'https://a.example') {
@@ -364,7 +367,7 @@ describe('loadAppEntries', () => {
     ['no session key', new VaultRequestError('no-session-key', 'locked')],
     ['a transport failure', new Error('worker port closed')],
   ])('marks the keys unread, not mismatched, for %s', async (_n, error) => {
-    listConnectApps.mockResolvedValue([app('https://a.example'), app('https://b.example')])
+    listCards.mockResolvedValue([app('https://a.example'), app('https://b.example')])
     const client = clientFor(() => ({ card: key(1), tombstone: key(2) }))
     client.connectKeys.mockImplementation(async (o: string) => {
       if (o === 'https://a.example') throw error
@@ -379,7 +382,7 @@ describe('loadAppEntries', () => {
   })
 
   it('still throws AccountChangedError when every derive was refused and the account changed', async () => {
-    listConnectApps.mockResolvedValue([app('https://a.example'), app('https://b.example')])
+    listCards.mockResolvedValue([app('https://a.example'), app('https://b.example')])
     const client = clientFor(() => ({ card: key(1), tombstone: key(2) }), [key(201)])
     client.connectKeys.mockRejectedValue(new Error('no account'))
     await expect(loadAppEntries(args(client))).rejects.toBeInstanceOf(AccountChangedError)
@@ -390,20 +393,20 @@ describe('loadAppEntries', () => {
   })
 
   it('throws when the account changed after the keys were read', async () => {
-    listConnectApps.mockResolvedValue([app('https://a.example')])
+    listCards.mockResolvedValue([app('https://a.example')])
     const client = clientFor(() => ({ card: key(9), tombstone: key(2) }), [key(201)])
     await expect(loadAppEntries(args(client))).rejects.toBeInstanceOf(AccountChangedError)
     expect(client.connectKeys).toHaveBeenCalled()
   })
 
   it('throws when no account is loaded after the keys were read', async () => {
-    listConnectApps.mockResolvedValue([])
+    listCards.mockResolvedValue([])
     const client = clientFor(() => ({ card: key(1), tombstone: key(2) }), [null])
     await expect(loadAppEntries(args(client))).rejects.toBeInstanceOf(AccountChangedError)
   })
 
   it('sorts by origin', async () => {
-    listConnectApps.mockResolvedValue([
+    listCards.mockResolvedValue([
       app('https://c.example'),
       app('https://a.example'),
       app('https://b.example'),
@@ -419,7 +422,7 @@ describe('loadAppEntries', () => {
   })
 
   it('reads the primary account’s list with the primary codec and keys', async () => {
-    listConnectApps.mockResolvedValue([app('https://a.example')])
+    listCards.mockResolvedValue([app('https://a.example')])
     const client = clientFor(() => ({ card: key(1), tombstone: key(2) }))
     await loadAppEntries(args(client))
     expect(connectCodecs).toHaveBeenCalledWith(client, MAIN)
@@ -434,19 +437,19 @@ describe('loadAppEntries', () => {
     })
 
     it('opens the list with the auxiliary codec and derives every card with the aux slot', async () => {
-      listConnectApps.mockResolvedValue([app('https://a.example'), app('https://b.example')])
+      listCards.mockResolvedValue([app('https://a.example'), app('https://b.example')])
       // The primary slot is empty during a move.
       const client = clientFor(() => ({ card: key(1), tombstone: key(2) }), [null, null, null])
       const entries = await loadAppEntries(auxArgs(client))
       expect(connectCodecs).not.toHaveBeenCalled()
       expect(auxiliaryStoreCodec).toHaveBeenCalledWith(expect.anything(), MAIN)
-      expect(listConnectApps).toHaveBeenCalledWith('cred', { name: 'aux' })
+      expect(listCards).toHaveBeenCalledWith('cred', { name: 'aux' })
       expect(client.connectKeys.mock.calls.map((c) => c[2])).toEqual(['auxiliary', 'auxiliary'])
       expect(entries.map((e) => e.mismatch)).toEqual([false, false])
     })
 
     it('hands the codec a derive and a status bound to the aux slot', async () => {
-      listConnectApps.mockResolvedValue([])
+      listCards.mockResolvedValue([])
       const client = clientFor(() => ({ card: key(1), tombstone: key(2) }), [null, null])
       await loadAppEntries(auxArgs(client))
       const bound = auxiliaryStoreCodec.mock.calls[0][0] as {
@@ -459,19 +462,19 @@ describe('loadAppEntries', () => {
     })
 
     it('refuses when the aux key is not the source account after the keys were read', async () => {
-      listConnectApps.mockResolvedValue([app('https://a.example')])
+      listCards.mockResolvedValue([app('https://a.example')])
       const client = clientFor(() => ({ card: key(1), tombstone: key(2) }), [], [key(201)])
       await expect(loadAppEntries(auxArgs(client))).rejects.toBeInstanceOf(AccountChangedError)
     })
 
     it('refuses when the aux slot is empty after the keys were read', async () => {
-      listConnectApps.mockResolvedValue([])
+      listCards.mockResolvedValue([])
       const client = clientFor(() => ({ card: key(1), tombstone: key(2) }), [], [null])
       await expect(loadAppEntries(auxArgs(client))).rejects.toBeInstanceOf(AccountChangedError)
     })
 
     it('ignores the primary slot: another account signed in there does not matter', async () => {
-      listConnectApps.mockResolvedValue([app('https://a.example')])
+      listCards.mockResolvedValue([app('https://a.example')])
       const client = clientFor(() => ({ card: key(1), tombstone: key(2) }), [key(201), key(201)])
       const entries = await loadAppEntries(auxArgs(client))
       expect(entries).toHaveLength(1)

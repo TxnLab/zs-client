@@ -20,23 +20,24 @@ const OUTPUT_DIR_CANDIDATES = ['.output', 'dist']
 
 // Plain substrings that exist only inside Connect code.
 const FORBIDDEN = [
+  'zerosignal/connect-grant/v1', // connect/grant-key.ts, the salt of a site's key on a grant
+  'zerosignal/connect-grant-lease/v1', // connect/grant-key.ts, the lease's salt
   'zerosignal/connect/v1', // connect/seed.ts, the card key's salt
   'zerosignal/connect-tombstone/v1', // connect/tombstone.ts, the tombstone key's salt
   // Not the bare `zs-connect-` prefix of the IndexedDB name: the connectors
   // popup is named `zs-connect-<vendor>` (connectors/ui/use-connector-connect.ts),
   // so production carries that prefix anyway. The store is covered by its AAD.
-  'zs-connect-fund', // connect/fund-plan.ts, the fund group's lease tag
   'zs-connect:', // connect/op-lock.ts, the Web Lock name
   'connect:note:', // connect/fund-note.ts, the funding note's AAD
   'connect:app:', // connect/app-store.ts, the store's AAD
-  'this origin may not connect', // auth/worker-protocol.ts, the connectSeed refusal
+  'this origin may not connect', // auth/worker-protocol.ts, the connectGrantSeed refusal
   'not the tombstone call for this key', // auth/worker-protocol.ts, the tombstone-key refusal
   'could not tell whether the group landed', // connect/send-group.ts, the undecided send
   'zs-connect-revoke-floor', // connect/revoke-floor.ts, the floor's storage key
   'zs-connect-off-empty-cards', // connect/off-empty-cards.ts, the storage key of the cards read as off and empty
   'the revoke confirmed, but the chain does not show it', // connect/revoke.ts
   'Could not get a price for converting USDC to ALGO', // connect/approve.ts, a failed quote
-  'The payment to the app did not go through', // connect/approve.ts, a fund group that cannot land
+  'nothing was set aside for the app', // connect/approve.ts, a group that cannot land
   'Before you move, switch off', // connect/move-gate.ts, a move held back
   'Recording this costs', // connect/app-row-copy.ts, the switch-off dialog
   'is now under your key', // connect/app-row-copy.ts, a held row's line
@@ -44,9 +45,15 @@ const FORBIDDEN = [
   'Getting your money back', // connect/app-row-copy.ts, a run's stage
   'can no longer connect to ZeroSignal', // connect/top-up-copy.ts, a delisted row's line
   'before topping up an app', // connect/top-up-copy.ts, the top-up dialog's no-USDC note
-  'Its account is low on ALGO for fees', // connect/top-up-copy.ts, the top-up cost card
+  'setup deposit is short of what it needs', // connect/top-up-copy.ts, the top-up cost card
+  'Its key no longer works. Switch it off', // connect/grant-row-copy.ts, a stopped row's line
+  'Pick at least one operator', // connect/operator-choice.ts, an empty pick
   'App accounts', // chat/settings/categories.ts, the Settings label
-  'Apps that pay from an account you gave them', // its description
+  'Apps and agents you have set money aside for', // its description
+  'zerosignal/agent-grant/v1', // connect/agent-key.ts, the salt of a secret's key on the user's own grant
+  'connect:name:', // connect/agent-names.ts, the names' AAD
+  'ZS_GRANT_TOKEN', // connect/agent-row-copy.ts, what to save a secret as
+  'None of its secrets work', // connect/agent-row-copy.ts, a stopped grant's line
 ]
 
 // `dek.connect` and `dek.connect.note` (the HKDF infos) are matched only as a
