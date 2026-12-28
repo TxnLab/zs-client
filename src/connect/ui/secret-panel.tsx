@@ -46,8 +46,8 @@ export function SecretPanel({ token, label }: { token: string; label: string }) 
         </Button>
       </div>
       <p className="text-muted-foreground text-[12.5px] leading-4.5">
-        Save it as the secret {SECRET_ENV_NAME} where zs-proxy runs, such as your CI job’s settings.{' '}
-        {SECRET_WARNING}
+        Save it as the secret {SECRET_ENV_NAME} where your agent runs, such as your CI job’s
+        settings. {SECRET_WARNING}
       </p>
     </section>
   )
