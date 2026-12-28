@@ -22,7 +22,7 @@ import {
 } from './catalog.ts'
 import type { RoutableNode } from '../algorand/operators.ts'
 import { DISCOVERY_SETTINGS } from './discovery.ts'
-import { favoriteOperatorRefs, setRequireTee } from './routing-prefs.ts'
+import { favoriteOperatorRefs, setAllowStaging, setRequireTee } from './routing-prefs.ts'
 import { catalogRowToSelectionOperator } from './selection-adapter.ts'
 import {
   __reloadTeeAttestationForTests,
@@ -239,6 +239,24 @@ describe('useOperatorCatalog', () => {
     expect(screen.getByTestId('flags').textContent).toBe(
       'loading=false resolved=true probing=false balances=true rows=2 error=undefined',
     )
+  })
+
+  // Discovery never tries a staging node the user hasn't allowed, so counting
+  // it would leave the picker loading, and every staleness arm waiting, for good.
+  it('does not wait on an untried staging node unless the user allows them', async () => {
+    seedDiscovery([
+      fakeOperator({ id: 1, serves: ['m-a'] }),
+      fakeOperator({ id: 2, staging: true, ...UNTRIED }),
+    ])
+    render(<FlagsProbe />)
+    await waitFor(() =>
+      expect(screen.getByTestId('flags').textContent).toBe(
+        'loading=false resolved=true probing=false balances=true rows=2 error=undefined',
+      ),
+    )
+
+    act(() => setAllowStaging(true))
+    expect(screen.getByTestId('flags').textContent).toContain('probing=true')
   })
 
   it("attaches each node's own signer reading to its row", async () => {

@@ -193,11 +193,13 @@ export function useOnlyFavorites(): boolean {
 // SHARED selection policy, identical to the proxy's `zs.allow_staging`: this
 // flag is threaded into `selection.Constraints.allow_staging`, and
 // `selectTargets` step 6b drops staging nodes (`op.staging`) unless it's set —
-// see the call sites in dispatch-candidates.ts / catalog.ts. The picker ALSO
-// applies an app-side row filter (filterStaging in selection-adapter.ts) on top,
-// but only because its `servingOperators` summary is a user-clickable list: a
-// held-out staging row must not be selectable at all. filterStaging is picker
-// hygiene, not the eligibility gate.
+// see the call sites in dispatch-candidates.ts / catalog.ts. Discovery takes it
+// as well (discovery.ts): a node held out is listed, and never probed.
+//
+// filterStaging (selection-adapter.ts) is not that gate. It is for what never
+// reaches the policy: the picker's `servingOperators`, a list the user clicks;
+// the relay pool of the bound operator (sync-active-binding.tsx); and whether
+// any node is still being probed (catalog.ts), which one held out always is.
 const ALLOW_STAGING_KEY = 'hayai:allowStaging'
 export const ALLOW_STAGING_STORAGE_KEY = ALLOW_STAGING_KEY
 export const ALLOW_STAGING_CHANGE_EVENT = 'zs:allow-staging-changed'

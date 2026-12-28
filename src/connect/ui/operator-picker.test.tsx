@@ -2,7 +2,11 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { getFavoriteOperators, setFavoriteOperators } from '../../operators/routing-prefs'
+import {
+  getFavoriteOperators,
+  setAllowStaging,
+  setFavoriteOperators,
+} from '../../operators/routing-prefs'
 import { fakeOperator } from '../../test/fake-discovery'
 
 const NOW = Date.now()
@@ -216,6 +220,20 @@ describe('OperatorPicker', () => {
       await discovered([saved(3), saved(9)])
       expect(state()).toBe('ready null 9')
       expect(boxes()).toHaveLength(2)
+    })
+
+    // Discovery never asks one the user hasn't allowed.
+    it('waits for no staging node, unless the user allows them', async () => {
+      const staging = (id: number) => ({ ...unasked(id), staging: true })
+      const view = render(<Host approved={NONE} />)
+      await discovered([staging(3), unasked(9)])
+      expect(state()).toBe('loading null ')
+      await discovered([staging(3), staging(9)])
+      expect(state()).toBe('none-found null ')
+      view.unmount()
+      setAllowStaging(true)
+      render(<Host approved={NONE} />)
+      expect(state()).toBe('loading null ')
     })
   })
 

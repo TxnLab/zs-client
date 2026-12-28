@@ -6,9 +6,10 @@
  *
  * One per tab, like the routing stores its probes record to (zs-stores.ts),
  * built at first use, outside React and before login. A change to what it was
- * built from (the algod endpoint or token, the escrow app, the privacy toggle)
- * stops it and builds the next, which boots from the catalog saved for its
- * deployment: the same one, unless the network or the escrow app changed.
+ * built from (the algod endpoint or token, the escrow app, the privacy or
+ * staging toggle) stops it and builds the next, which boots from the catalog
+ * saved for its deployment: the same one, unless the network or the escrow app
+ * changed.
  *
  * The cadence is a browser's: a cycle every minute, every node probed while the
  * fleet fits the budget, and each cycle published to the picker at its end.
@@ -36,6 +37,7 @@ import {
 } from '../algorand/algod-endpoint-pref.ts'
 import { resolveEscrowAppId } from '../algorand/escrow-app-id.ts'
 import { ACTIVE_CREDENTIAL_CHANGE_EVENT } from '../auth/active-credential.ts'
+import { storageEventMatches } from '../auth/keyed-localstorage.ts'
 import {
   RAIL_CHANGE_EVENT,
   type Rail,
@@ -49,6 +51,11 @@ import { discoveryStorage } from './discovery-storage.ts'
 import { isAllowLocalhost } from './host-guard.ts'
 import { PRIVACY_CHANGE_EVENT, PRIVACY_STORAGE_KEY, isPrivacyEnabled } from './privacy-config.ts'
 import { setTargetReachability } from './relay-reputation.ts'
+import {
+  ALLOW_STAGING_CHANGE_EVENT,
+  ALLOW_STAGING_STORAGE_KEY,
+  getAllowStaging,
+} from './routing-prefs.ts'
 import { zsRoutingStores } from './zs-stores.ts'
 
 /**
@@ -154,10 +161,12 @@ interface Inputs {
   /** The Solana rail's Network; undefined on Algorand. */
   solana: ZsNetwork | undefined
   privacy: boolean
+  allowStaging: boolean
 }
 
 function inputsNow(): Inputs {
   const rail = getRail()
+  const prefs = { privacy: isPrivacyEnabled(), allowStaging: getAllowStaging() }
   if (rail === 'solana') {
     return {
       rail,
@@ -166,7 +175,7 @@ function inputsNow(): Inputs {
       token: '',
       appId: 0n,
       solana: solanaNetwork(),
-      privacy: isPrivacyEnabled(),
+      ...prefs,
     }
   }
   const a = resolveAlgodConfig()
@@ -177,7 +186,7 @@ function inputsNow(): Inputs {
     token: a.token,
     appId: resolveEscrowAppId(),
     solana: undefined,
-    privacy: isPrivacyEnabled(),
+    ...prefs,
   }
 }
 
@@ -190,6 +199,7 @@ function keyOf(i: Inputs): string {
     String(i.appId),
     i.solana ?? null,
     i.privacy,
+    i.allowStaging,
   ])
 }
 
@@ -252,13 +262,15 @@ function build(i: Inputs, key: string): Built {
     // charge is the one dispatch avoids.
     relayReputation: stores.relayReputation,
     relayLatency: stores.relayLatency,
+    // Both take it: the source probes no staging node without it, and the
+    // registry then keeps them out of the probes it plans. Set on one alone,
+    // the toggle would offer staging nodes that never answer.
+    allowStaging: i.allowStaging,
     logger,
   })
-  // No allowStaging: it reaches only the registry's own aggregates
-  // (allModels, allBuiltinTools), which this app never reads. The picker and
-  // the Client apply the staging preference themselves.
   const registry = new DiscoveryRegistry({
     source,
+    allowStaging: i.allowStaging,
     storage: discoveryStorage(),
     storageKey: catalogStorageKey(deployment),
     // Where an earlier build saved it, read once while the new key is empty.
@@ -376,14 +388,17 @@ function rebuildIfRunning(): void {
 if (typeof window !== 'undefined') {
   window.addEventListener(ALGOD_CONFIG_CHANGE_EVENT, rebuildIfRunning)
   window.addEventListener(PRIVACY_CHANGE_EVENT, rebuildIfRunning)
-  // A rail change, or an unlock whose passkey pays on another rail. The key
-  // compare in tabDiscovery makes either a no-op when the rail is unchanged.
+  window.addEventListener(ALLOW_STAGING_CHANGE_EVENT, rebuildIfRunning)
+  // A rail change, or an unlock whose passkey pays on another rail or keeps its
+  // own staging setting. The key compare in tabDiscovery makes either a no-op
+  // when neither is changed.
   window.addEventListener(RAIL_CHANGE_EVENT, rebuildIfRunning)
   window.addEventListener(ACTIVE_CREDENTIAL_CHANGE_EVENT, rebuildIfRunning)
   window.addEventListener('storage', (event) => {
     if (
       event.key === null ||
       event.key === PRIVACY_STORAGE_KEY ||
+      storageEventMatches(event, ALLOW_STAGING_STORAGE_KEY) ||
       isAlgodOverrideStorageEvent(event) ||
       isRailStorageEvent(event)
     ) {

@@ -128,7 +128,8 @@ export function catalogToSelectionOperators(rows: CatalogRow[]): SelectionOperat
  * projection — the contract only writes 0/1 today, but both sides normalize the
  * same way so a future widening of the field can't make them disagree.
  *
- * This is for the PICKER, not routing eligibility: the shared
+ * This is for the PICKER, the relay pool (sync-active-binding.tsx) and the
+ * "still probing" question (catalog.ts), not target eligibility: the shared
  * `selection.Constraints.allow_staging` gate (step 6b) is now what excludes
  * staging from the dispatch/failover order (see dispatch-candidates.ts), exactly
  * like the proxy. The picker keeps this row-level filter because its

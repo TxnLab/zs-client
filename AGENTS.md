@@ -45,9 +45,10 @@ loads when you work there: `src/connect/`, `src/connectors/`, `src/funding/`,
   the `Client` built in `src/stream/zs-client.ts`.
 - **Discovery is the SDK's too.** One `DiscoveryRegistry` per tab
   (`src/operators/discovery.ts`) runs before login, is handed to every
-  `Client`, and is rebuilt when the algod endpoint, escrow app, privacy toggle
-  or rail changes. The client tunes it and renders it: `catalog-rows.ts` turns
-  each snapshot into the picker's rows, once per refresh cycle.
+  `Client`, and is rebuilt when the algod endpoint, escrow app, privacy toggle,
+  staging toggle or rail changes. The client tunes it and renders it:
+  `catalog-rows.ts` turns each snapshot into the picker's rows, once per refresh
+  cycle.
 - **What the client still owns:** the failover sweep below, the connector tool
   loop (`src/stream/client-tools.ts`), Redux state and the UI, passkey auth and
   key custody, funding, local history and persistence, and error copy

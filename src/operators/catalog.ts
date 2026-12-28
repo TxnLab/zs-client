@@ -145,7 +145,8 @@ export interface OperatorCatalog {
    *  detection waits on this so a reload doesn't flag a still-loading catalog
    *  as "operator no longer in registry." */
   hasResolvedOnce: boolean
-  /** True while some node has not been tried yet this page load. Drives
+  /** True while some node has not been tried yet this page load, less the
+   *  staging nodes the user hasn't allowed, which discovery never tries. Drives
    *  "loading more models…" once the first operator has populated the list. */
   isProbingOperators: boolean
   /** True once the rows' signer balances are this page load's own reading.
@@ -266,6 +267,7 @@ export function catalogRowsForSnapshot(
 export function useOperatorCatalog(): OperatorCatalog {
   const state = useSyncExternalStore(subscribeDiscovery, discoveryState, discoveryState)
   const [aged, setAged] = useState(0)
+  const allowStaging = useAllowStaging()
   const { rows, until } = snapshotRows(state.snapshot, Date.now())
 
   // Re-render when a carried node ages out, since no snapshot may come to.
@@ -287,11 +289,13 @@ export function useOperatorCatalog(): OperatorCatalog {
       rows,
       isLoading: !state.settled,
       hasResolvedOnce: state.settled,
-      isProbingOperators: rows.some((r) => r.reachability === 'probing'),
+      isProbingOperators: filterStaging(rows, allowStaging).some(
+        (r) => r.reachability === 'probing',
+      ),
       signerBalancesLive: state.snapshot !== undefined,
       error: state.error,
     }),
-    [rows, state],
+    [rows, state, allowStaging],
   )
 }
 

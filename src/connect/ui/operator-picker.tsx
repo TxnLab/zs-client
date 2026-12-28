@@ -90,11 +90,13 @@ export function useOperatorPick(
   // catalog says then who was up lately. That is no basis for a new grant's
   // pick, which would be held to an operator that has since gone, without one
   // that has come back. A grant's own pick doesn't rest on it, but one the
-  // catalog doesn't cover would be called not active by a guess.
-  const asked = snapshot?.operators.some((op) => op.lastRefreshAt !== undefined) ?? false
+  // catalog doesn't cover would be called not active by a guess. A staging node
+  // the user hasn't allowed is never asked, so it is not waited for.
+  const awaited = (snapshot?.operators ?? []).filter((op) => allowStaging || !op.staging)
+  const asked = awaited.some((op) => op.lastRefreshAt !== undefined)
   const unknown = !asked && (approved?.length === 0 || choices.some((c) => !c.active))
   let status: OperatorPick['status'] = 'ready'
-  if (approved === null || (unknown && !(settled && !snapshot?.operators.length))) {
+  if (approved === null || (unknown && !(settled && awaited.length === 0))) {
     status = 'loading'
   } else if (choices.length === 0) status = 'none-found'
   const shown = status === 'ready' && held === null && picked.size > 0
