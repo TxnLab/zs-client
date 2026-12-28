@@ -121,6 +121,11 @@
       "enabled": false
     },
     {
+      "description": "Held at 0.3.0, the version @txnlab/zs-proto pins: 0.4 refuses to encrypt to an X25519 key beside an unknown stanza type, which is how src/persistence/age-codec.ts binds its AAD, so every encrypted write would throw.",
+      "matchPackageNames": ["age-encryption"],
+      "enabled": false
+    },
+    {
       "description": "Comes from the vendor's CDN, not the registry (AGENTS.md); bumped by hand.",
       "matchPackageNames": ["xlsx"],
       "enabled": false
