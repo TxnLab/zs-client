@@ -3,17 +3,19 @@
  *
  * The references themselves — the production dstack guest images, and the
  * published `zs-node` compose skeletons and image references — are compiled
- * into `@txnlab/zerosignal`, generated from the Go lists zs-proxy reads. A
- * release reaches this app as an SDK release and a pin bump, so the browser and
- * the proxy trust the same releases.
+ * into `@txnlab/zerosignal`, generated from the Go lists zs-proxy reads, so the
+ * browser and the proxy trust the same releases. A `zs-node` release newer than
+ * the lists needs no update here: its nodes carry the release's signed record,
+ * which the verifier checks (`releases` in `tee-verify.ts`). A new guest image
+ * has no record, so it does need an SDK release and a pin bump.
  *
- * WHY COMPILED IN RATHER THAN SERVED. A quote's signature says "some software in
- * a real TEE asked me to sign these bytes"; only matching its measurement
- * against a reference says WHICH software. Fetching the reference from a
- * zerosignal.ai endpoint would introduce a signing key every payer then has to
- * trust, reversing the one property confidential mode is sold on. The cost: a
- * node running a release newer than this bundle's SDK reads as unrecognized
- * until the SDK pin moves and the app deploys.
+ * WHY THESE ARE COMPILED IN RATHER THAN SERVED. A quote's signature says "some
+ * software in a real TEE asked me to sign these bytes"; only matching its
+ * measurement against a reference says WHICH software. Fetching the reference
+ * from a zerosignal.ai endpoint would make every payer trust whoever runs that
+ * endpoint, reversing the one property confidential mode is sold on. A release
+ * record doesn't: the SDK pins the keys and the signer it must carry, so the
+ * node that serves it can't make or alter one.
  */
 
 import { trustedDstackOSImages, type ComposePolicy } from '@txnlab/zs-proto/attest'

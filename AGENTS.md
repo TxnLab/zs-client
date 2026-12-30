@@ -178,9 +178,13 @@ user before running the `mutation-testing` skill.
 - **The TEE verifier and its trust lists are the SDK's.** `src/operators/tee-verify.ts`
   builds the SDK's `BundleVerifier` as `defaultVerifier()` does, and
   `tee-allowlist.ts` only APPENDS the `VITE_ZS_DEV_TEE_*` dev references to the
-  SDK's lists. A new zs-node release reaches this app as a zerosignal PR, an SDK
-  release and a pin bump, never as an edit here: a node running a release newer
-  than this bundle's SDK reads as unattested until the pin moves. The lists are
+  SDK's lists. A new zs-node release needs no change here: its nodes serve the
+  release's signed record, which the verifier checks against keys the SDK pins.
+  That works only because `buildTeeVerifier` passes `releases`; a verifier built
+  without it ignores records. Everything else the SDK trusts is compiled in and
+  still needs an SDK release and a pin bump: a new guest image, boot chain, boot
+  script or KMS, a Sigstore key rotation, and **refusing a bad zs-node release**,
+  which this app keeps accepting until its pin moves. The lists are
   compiled in deliberately (a served list would reintroduce the trust root
   confidential mode exists to remove, SPEC §3e). The registry runs the checks
   (`discovery.ts` hands it the verifier, loaded lazily); `attested` is the SDK's

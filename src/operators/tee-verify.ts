@@ -20,6 +20,7 @@ import {
   type Node,
   type Verdict,
 } from '@txnlab/zerosignal/tee'
+import { nodeReleasePolicy } from '@txnlab/zs-proto/attest'
 import type { TEEAdvertisement, TEEEvidenceBundle } from '@txnlab/zs-proto/inject'
 
 import { composePolicyForBundle, trustedOSImageDigests } from './tee-allowlist.ts'
@@ -44,6 +45,9 @@ export function buildTeeVerifier(opts: TeeVerifierOptions = {}): BundleVerifier 
   return new BundleVerifier({
     trustedOSImages: trustedOSImageDigests(),
     composePolicy: composePolicyForBundle(),
+    // A verifier without this ignores release records, so every node on a
+    // release newer than this build's SDK would read as unattested.
+    releases: nodeReleasePolicy(),
     verifyChain: pccsChainVerifier({
       now,
       ...(opts.pccsUrl !== undefined && { pccsUrl: opts.pccsUrl }),

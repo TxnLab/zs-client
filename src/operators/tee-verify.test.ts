@@ -8,7 +8,7 @@
 // tab's verifier is the SDK's with this build's references, that it refuses a
 // stub, and that one instance is reused so its collateral cache survives.
 
-import { trustedDstackOSImages, reportDataB64 } from '@txnlab/zs-proto/attest'
+import { nodeReleasePolicy, trustedDstackOSImages, reportDataB64 } from '@txnlab/zs-proto/attest'
 import type { TEEEvidenceBundle } from '@txnlab/zs-proto/inject'
 import { defaultComposePolicy, type BundleVerifierOptions } from '@txnlab/zerosignal/tee'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -74,6 +74,7 @@ describe('buildTeeVerifier', () => {
     expect(opts).toBeDefined()
     expect(opts!.trustedOSImages).toEqual(trustedDstackOSImages())
     expect(opts!.composePolicy).toEqual(defaultComposePolicy())
+    expect(opts!.releases).toEqual(nodeReleasePolicy())
     expect(opts!.verifyChain).toBeTypeOf('function')
     // Without the carried step a PCCS outage would refuse every node, even
     // one whose own collateral is fresh enough to judge it on.
