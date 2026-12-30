@@ -522,7 +522,8 @@ function reportMeasurementChecks(verdict: Verdict): void {
   // `trustedOSImageDigests()` and `composePolicyForBundle()`, so printing the
   // SDK's lists instead reports a narrower reference set than the one the
   // verdict above was actually reached with — in the single tool a developer
-  // runs to decide whether to trust a node.
+  // runs to decide whether to trust a node. A release record adds that one
+  // release to them for the check, and is not in these counts.
   const policy = composePolicyForBundle()
   const dev = devTeeOverrides()
 
@@ -626,6 +627,14 @@ function reportBundleInputs(bundle: TEEEvidenceBundle): void {
       ? `present (${new TextEncoder().encode(bundle.app_compose).length} bytes)`
       : 'absent — the compose content check had nothing to read',
   )
+  // Read only when the image is not on this build's lists, so a missing one
+  // explains a `measurement_mismatch` for a new release and nothing else.
+  row(
+    'release_record',
+    bundle.release_record
+      ? `present (${bundle.release_record.length} chars)`
+      : 'absent — only a release on this build’s lists can pass',
+  )
   row('event_log', bundle.event_log ? `present (${bundle.event_log.length} chars)` : 'absent')
   row(
     'cpu_report',
@@ -671,9 +680,10 @@ function reportPosture(bundle: TEEEvidenceBundle): void {
 function reportProxySplit(): void {
   console.log(
     '\nA proxy on its default zs.tee config reaches the same verdict: both check the\n' +
-      "compose against the SDK's release lists. A proxy user can narrow that with\n" +
-      '`trusted_compose_hashes`, a hand-set pin on whole-deployment hashes, so a node\n' +
-      'outside their pin passes here and fails there.',
+      "compose against the SDK's release lists, and then the node's signed release\n" +
+      'record. A proxy user can narrow that with `trusted_compose_hashes`, a hand-set\n' +
+      'pin on whole-deployment hashes, or by setting their own release lists, which\n' +
+      'turns records off. A node outside either passes here and fails there.',
   )
 }
 
